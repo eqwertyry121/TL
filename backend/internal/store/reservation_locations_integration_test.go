@@ -38,7 +38,7 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 			DROP CONSTRAINT reservations_guests_check,
 			ADD CONSTRAINT reservations_guests_check CHECK (guests BETWEEN 1 AND 20);
 		DROP TABLE reservation_locations;
-		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql');
+		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql');
 	`)
 	if err != nil {
 		t.Fatal(err)

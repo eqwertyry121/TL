@@ -116,6 +116,7 @@ export interface ReservationLocation {
   max_guests: number;
   booking_mode: "tables" | "seats";
   is_open: boolean;
+  pickup_open: boolean;
   seat_capacity: number;
   slot_step_minutes: number;
   duration_minutes: number;

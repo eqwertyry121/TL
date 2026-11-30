@@ -274,6 +274,7 @@ type ReservationLocation struct {
 	MaxGuests    int    `json:"max_guests"`
 	Mode         string `json:"booking_mode"`
 	IsOpen       bool   `json:"is_open"`
+	PickupOpen   bool   `json:"pickup_open"`
 	SeatCapacity int    `json:"seat_capacity"`
 	StepMinutes  int    `json:"slot_step_minutes"`
 	Duration     int    `json:"duration_minutes"`

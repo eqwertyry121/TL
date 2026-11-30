@@ -2705,12 +2705,16 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	}
 	pickupAddress := ""
 	if fulfillmentType == core.FulfillmentPickup {
-		err := tx.QueryRow(ctx, `SELECT address FROM reservation_locations WHERE code=$1`, pickupLocation).Scan(&pickupAddress)
+		var pickupOpen bool
+		err := tx.QueryRow(ctx, `SELECT address, pickup_open FROM reservation_locations WHERE code=$1 FOR UPDATE`, pickupLocation).Scan(&pickupAddress, &pickupOpen)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Order{}, core.ErrInvalidInput
 		}
 		if err != nil {
 			return core.Order{}, err
+		}
+		if !pickupOpen {
+			return core.Order{}, core.ErrPickupUnavailable
 		}
 	}
 

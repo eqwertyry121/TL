@@ -242,6 +242,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/admin/reservations", s.adminCreateReservation)
 			r.Put("/admin/reservations/{id}", s.adminUpdateReservation)
 			r.Put("/admin/reservation-locations/{code}", s.adminSetReservationLocation)
+			r.Put("/admin/pickup-locations/{code}", s.adminSetPickupLocation)
 			r.Get("/admin/reservation-locations/{code}/settings", s.adminReservationSettings)
 			r.Put("/admin/reservation-locations/{code}/settings", s.adminUpdateReservationSettings)
 			r.Post("/admin/reservation-tables", s.adminCreateReservationTable)

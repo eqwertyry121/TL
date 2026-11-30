@@ -20,7 +20,7 @@ import type {
   Settings,
   StaffMember,
 } from "@tk-delivery/api-client/generated";
-import { demoReservationLocations, setDemoReservationLocation } from "@tk-delivery/api-client/reservation-locations";
+import { demoReservationLocations, setDemoReservationLocation, setDemoPickupLocation } from "@tk-delivery/api-client/reservation-locations";
 
 const demoOrdersKey = "tk-client-demo-orders-v1";
 const demoMenuKey = "tk-admin-demo-menu-v6";
@@ -222,6 +222,7 @@ export interface AdminApi {
 	reservationsOnDate(token: string, date: string, signal?: AbortSignal): Promise<{ reservations: Reservation[] }>;
 	reservationLocations(token: string, signal?: AbortSignal): Promise<{ locations: ReservationLocation[] }>;
 	setReservationLocation(token: string, code: string, isOpen: boolean): Promise<ReservationLocation>;
+	setPickupLocation(token: string, code: string, isOpen: boolean): Promise<ReservationLocation>;
 	reservationSettings(token: string, code: string): Promise<ReservationLocationSettings>;
 	updateReservationSettings(token: string, code: string, input: ReservationSettingsInput): Promise<ReservationLocationSettings>;
 	createReservationTable(token: string, input: ReservationTableInput): Promise<ReservationTable>;
@@ -385,6 +386,7 @@ function realApi(baseURL: string, appEnv: string): AdminApi {
 		reservationsOnDate: (token, date, signal) => get(`${baseURL}/api/v1/admin/reservations?precision=15&date=${encodeURIComponent(date)}`, token, signal),
 		reservationLocations: (token, signal) => get(`${baseURL}/api/v1/reservations/locations`, token, signal),
 		setReservationLocation: (token, code, isOpen) => put(`${baseURL}/api/v1/admin/reservation-locations/${encodeURIComponent(code)}`, { is_open: isOpen }, token),
+		setPickupLocation: (token, code, isOpen) => put(`${baseURL}/api/v1/admin/pickup-locations/${encodeURIComponent(code)}`, { is_open: isOpen }, token),
 		reservationSettings: (token, code) => get(`${baseURL}/api/v1/admin/reservation-locations/${encodeURIComponent(code)}/settings`, token),
 		updateReservationSettings: (token, code, input) => put(`${baseURL}/api/v1/admin/reservation-locations/${encodeURIComponent(code)}/settings`, input, token),
 		createReservationTable: (token, input) => post(`${baseURL}/api/v1/admin/reservation-tables`, input, token),
@@ -670,6 +672,7 @@ function demoApi(): AdminApi {
 		async setReservationLocation(_token, code, isOpen) {
 			return setDemoReservationLocation(code, isOpen);
 		},
+		async setPickupLocation(_token, code, isOpen) { return setDemoPickupLocation(code, isOpen); },
 		reservationSettings: async () => { throw apiError("DEMO_UNAVAILABLE"); },
 		updateReservationSettings: async () => { throw apiError("DEMO_UNAVAILABLE"); },
 		createReservationTable: async () => { throw apiError("DEMO_UNAVAILABLE"); },
@@ -797,6 +800,7 @@ function unconfiguredApi(): AdminApi {
 		reservationsOnDate: fail,
 		reservationLocations: fail,
 		setReservationLocation: fail,
+		setPickupLocation: fail,
 		reservationSettings: fail,
 		updateReservationSettings: fail,
 		createReservationTable: fail,

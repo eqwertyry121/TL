@@ -1609,6 +1609,23 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err != nil || len(slots.Slots) == 0 {
 		t.Fatalf("pickup slots: %+v, %v", slots, err)
 	}
+	if _, err := st.SetPickupLocationOpen(ctx, clientSession, "podbara", false); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("client must not change pickup availability: %v", err)
+	}
+	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "podbara", false); err != nil {
+		t.Fatalf("close pickup: %v", err)
+	}
+	closedInput := store.CreateOrderInput{CalculationToken: calc.Token, CashLocationChallengeID: challenge.ID.String(), Phone: phone, FulfillmentType: core.FulfillmentPickup, PickupLocationCode: "podbara", PickupAt: &slots.Slots[0].PickupAt, PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}
+	if _, err := st.CreateCashOrder(ctx, clientSession, closedInput, "idem-closed-pickup", "hash-closed-pickup", now); !errors.Is(err, core.ErrPickupUnavailable) {
+		t.Fatalf("closed location must reject order: %v", err)
+	}
+	locations, err := st.ReservationLocations(ctx, clientSession)
+	if err != nil || len(locations) < 2 || locations[1].PickupOpen || locations[1].IsOpen {
+		t.Fatalf("closed pickup and independently closed booking: %+v %v", locations, err)
+	}
+	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "podbara", true); err != nil {
+		t.Fatalf("reopen pickup: %v", err)
+	}
 
 	order, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{
 		CalculationToken:        calc.Token,
@@ -1629,6 +1646,9 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	}
 	if order.PickupLocationCode != "podbara" || order.PickupAddress != "Temerinska 44" {
 		t.Fatalf("pickup point mismatch: %+v", order)
+	}
+	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "podbara", false); err != nil {
+		t.Fatalf("close after order: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE reservation_locations SET address='Changed address' WHERE code='podbara'`); err != nil {
 		t.Fatalf("change address: %v", err)
@@ -1779,7 +1799,10 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err != nil || len(nextSlots.Slots) == 0 {
 		t.Fatalf("pickup slots after collection: %+v, %v", nextSlots, err)
 	}
-	if _, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{
+	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "telep", false); err != nil {
+		t.Fatal(err)
+	}
+	legacyInput := store.CreateOrderInput{
 		CalculationToken:        nextCalc.Token,
 		CashLocationChallengeID: nextChallenge.ID.String(),
 		Phone:                   phone,
@@ -1788,7 +1811,14 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 		PaymentMethod:           core.PaymentCash,
 		TermsAccepted:           true,
 		Locale:                  "ru",
-	}, "idem-pickup-after-collection", "request-hash-pickup-after-collection", now); err != nil {
+	}
+	if _, err := st.CreateCashOrder(ctx, clientSession, legacyInput, "idem-legacy-closed", "hash-legacy-closed", now); !errors.Is(err, core.ErrPickupUnavailable) {
+		t.Fatalf("legacy client must not bypass Telep closure: %v", err)
+	}
+	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "telep", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateCashOrder(ctx, clientSession, legacyInput, "idem-pickup-after-collection", "request-hash-pickup-after-collection", now); err != nil {
 		t.Fatalf("pickup order should be allowed after collection: %v", err)
 	}
 }

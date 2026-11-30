@@ -267,6 +267,7 @@ function demoApi(): Api {
       if (input.fulfillment_type === "delivery" && !runtime.delivery_enabled) {
         throw apiError("DELIVERY_UNAVAILABLE");
       }
+      if (input.fulfillment_type === "pickup" && demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "telep"))?.pickup_open === false) throw apiError("PICKUP_UNAVAILABLE");
       const decoded = loadDemoCalculation(input.calculation_token);
       const decodedFulfillmentType = decoded.fulfillment_type || "delivery";
       if (decodedFulfillmentType !== input.fulfillment_type) {

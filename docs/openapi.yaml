@@ -755,6 +755,27 @@ paths:
       responses:
         "200":
           description: Reservation intake for one location changed; existing reservations are retained.
+  /admin/pickup-locations/{code}:
+    put:
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_open]
+              properties:
+                is_open:
+                  type: boolean
+      responses:
+        "200":
+          description: Pickup availability changed for one location; existing orders are retained.
   /admin/reservation-locations/{code}/settings:
     get:
       parameters:
@@ -1241,7 +1262,7 @@ components:
             $ref: "#/components/schemas/DailyAudienceRow"
     ReservationLocation:
       type: object
-      required: [code, name, address, max_guests, booking_mode, is_open, seat_capacity, slot_step_minutes, duration_minutes, advance_days, version]
+      required: [code, name, address, max_guests, booking_mode, is_open, pickup_open, seat_capacity, slot_step_minutes, duration_minutes, advance_days, version]
       properties:
         code:
           type: string
@@ -1255,6 +1276,8 @@ components:
           type: string
           enum: [tables, seats]
         is_open:
+          type: boolean
+        pickup_open:
           type: boolean
         seat_capacity:
           type: integer
