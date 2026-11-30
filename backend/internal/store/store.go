@@ -75,6 +75,7 @@ type CreateOrderInput struct {
 	Comment                     string               `json:"comment"`
 	FulfillmentType             core.FulfillmentType `json:"fulfillment_type"`
 	PickupAt                    *time.Time           `json:"pickup_at"`
+	PickupLocationCode          string               `json:"pickup_location_code"`
 	DeliveryTimeMode            string               `json:"delivery_time_mode"`
 	DeliveryRequestedAt         *time.Time           `json:"delivery_requested_at"`
 	PaymentMethod               core.PaymentMethod   `json:"payment_method"`
@@ -2659,6 +2660,17 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if fulfillmentType == core.FulfillmentDelivery && !settings.DeliveryEnabled {
 		return core.Order{}, core.ErrDeliveryUnavailable
 	}
+	pickupLocation := strings.ToLower(strings.TrimSpace(input.PickupLocationCode))
+	if fulfillmentType == core.FulfillmentPickup {
+		if pickupLocation == "" {
+			pickupLocation = "telep"
+		} // Existing clients used Telep.
+		if pickupLocation != "telep" && pickupLocation != "podbara" {
+			return core.Order{}, core.ErrInvalidInput
+		}
+	} else if pickupLocation != "" {
+		return core.Order{}, core.ErrInvalidInput
+	}
 	address := safe(input.Address)
 	comment := safe(input.Comment)
 	phone := safe(input.Phone)
@@ -2690,6 +2702,16 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 			return core.Order{}, err
 		}
 		return s.OrderByID(ctx, orderID, true)
+	}
+	pickupAddress := ""
+	if fulfillmentType == core.FulfillmentPickup {
+		err := tx.QueryRow(ctx, `SELECT address FROM reservation_locations WHERE code=$1`, pickupLocation).Scan(&pickupAddress)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return core.Order{}, core.ErrInvalidInput
+		}
+		if err != nil {
+			return core.Order{}, err
+		}
 	}
 
 	if !input.AllowConcurrentActiveOrders {
@@ -2791,14 +2813,14 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 			total_minor, currency, phone_ciphertext, phone_hash, address_ciphertext, customer_comment, locale,
 			terms_version, terms_accepted_at, cash_location_challenge_id, cash_location_verified_at, cash_location_distance_meters,
 			pickup_at, pickup_original_at, pickup_cook_at, pickup_address_snapshot, pickup_instructions_snapshot,
-			delivery_time_mode, delivery_requested_at, delivery_target_at, delivery_queue_delay_minutes, dev_concurrent_order
+			delivery_time_mode, delivery_requested_at, delivery_target_at, delivery_queue_delay_minutes, dev_concurrent_order, pickup_location_code
 		)
-		VALUES ($1, $2, 'NEW', 'cash', 'CASH_PENDING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13, $14, $15, $16, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+		VALUES ($1, $2, 'NEW', 'cash', 'CASH_PENDING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13, $14, $15, $16, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
 		RETURNING id, public_number, created_at
 	`, sess.UserID, string(fulfillmentType), subtotal, delivery, total, currency, phoneCipher, phoneHash, addressCipher, comment, localeOrDefault(input.Locale),
 		termsVersion, uuidSQL(cashLocationChallengeID), timeSQL(cashLocationVerifiedAt), intSQL(cashLocationDistance),
-		timeSQL(pickupAt), timeSQL(pickupCookAtValue), pickupAddressForOrder(fulfillmentType, settings), pickupInstructionsForLocale(fulfillmentType, settings, input.Locale),
-		deliveryTimeMode, timeSQL(deliveryRequestedAt), timeSQL(deliveryTargetAt), deliveryQueueDelayMinutes, input.AllowConcurrentActiveOrders).
+		timeSQL(pickupAt), timeSQL(pickupCookAtValue), pickupAddress, pickupInstructionsForLocale(fulfillmentType, settings, input.Locale),
+		deliveryTimeMode, timeSQL(deliveryRequestedAt), timeSQL(deliveryTargetAt), deliveryQueueDelayMinutes, input.AllowConcurrentActiveOrders, pickupLocation).
 		Scan(&orderID, &publicNumber, &createdAt)
 	if err != nil {
 		if isUniqueViolation(err, "idx_orders_one_active_per_client") {
@@ -2899,7 +2921,8 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 		PickupAt:                   pickupAt,
 		PickupOriginalAt:           pickupAt,
 		PickupCookAt:               pickupCookAtValue,
-		PickupAddress:              pickupAddressForOrder(fulfillmentType, settings),
+		PickupLocationCode:         pickupLocation,
+		PickupAddress:              pickupAddress,
 		PickupInstructions:         pickupInstructionsForLocale(fulfillmentType, settings, input.Locale),
 		DeliveryTimeMode:           deliveryTimeMode,
 		DeliveryRequestedAt:        deliveryRequestedAt,
@@ -3141,13 +3164,6 @@ func (s *Store) validatePickupSlotTx(ctx context.Context, tx pgx.Tx, requested t
 	return localRequested.UTC(), nil
 }
 
-func pickupAddressForOrder(kind core.FulfillmentType, settings core.Settings) string {
-	if kind == core.FulfillmentPickup {
-		return settings.PickupAddress
-	}
-	return ""
-}
-
 func pickupInstructionsForLocale(kind core.FulfillmentType, settings core.Settings, locale string) string {
 	if kind != core.FulfillmentPickup {
 		return ""
@@ -3265,7 +3281,7 @@ func (s *Store) ClientOrders(ctx context.Context, sess core.Session, filter Clie
 			COALESCE(u.photo_url, ''),
 			o.fulfillment_type, o.fulfillment_status, o.payment_method, o.payment_status,
 			o.subtotal_minor, o.delivery_fee_minor, o.total_minor, o.currency,
-			o.locale, o.version, o.created_at, o.pickup_at, o.delivery_time_mode, o.delivery_requested_at,
+			o.locale, o.version, o.created_at, o.pickup_at, o.pickup_location_code, o.delivery_time_mode, o.delivery_requested_at,
 			o.delivery_target_at, o.delivery_queue_delay_minutes,
 			CASE WHEN o.fulfillment_type='delivery' AND o.fulfillment_status='NEW' AND o.delivery_time_mode='ASAP' THEN (
 				SELECT COUNT(*)::int + 1 FROM orders q
@@ -3305,7 +3321,7 @@ func (s *Store) ClientBootstrapOrders(ctx context.Context, sess core.Session) ([
 			COALESCE(u.photo_url, ''),
 			o.fulfillment_type, o.fulfillment_status, o.payment_method, o.payment_status,
 			o.subtotal_minor, o.delivery_fee_minor, o.total_minor, o.currency,
-			o.locale, o.version, o.created_at, o.pickup_at, o.delivery_time_mode, o.delivery_requested_at,
+			o.locale, o.version, o.created_at, o.pickup_at, o.pickup_location_code, o.delivery_time_mode, o.delivery_requested_at,
 			o.delivery_target_at, o.delivery_queue_delay_minutes,
 			CASE WHEN o.fulfillment_type='delivery' AND o.fulfillment_status='NEW' AND o.delivery_time_mode='ASAP' THEN (
 				SELECT COUNT(*)::int + 1 FROM orders q
@@ -5090,11 +5106,11 @@ func (s *Store) OrderByID(ctx context.Context, orderID uuid.UUID, includePII boo
 	var pickupAt, pickupOriginalAt, pickupCookAtValue, deliveryRequestedAt, deliveryTargetAt, estimatedReadyAt, estimatedReadyUpdatedAt sql.NullTime
 	var estimatedReadyBy uuid.NullUUID
 	if err := s.pool.QueryRow(ctx, `
-		SELECT pickup_at, pickup_original_at, pickup_cook_at, pickup_address_snapshot, pickup_instructions_snapshot,
+		SELECT pickup_at, pickup_original_at, pickup_cook_at, pickup_location_code, pickup_address_snapshot, pickup_instructions_snapshot,
 			delivery_time_mode, delivery_requested_at, delivery_target_at, delivery_queue_delay_minutes,
 			estimated_ready_at, estimated_ready_updated_at, estimated_ready_by
 		FROM orders WHERE id=$1
-	`, orderID).Scan(&pickupAt, &pickupOriginalAt, &pickupCookAtValue, &order.PickupAddress, &order.PickupInstructions,
+	`, orderID).Scan(&pickupAt, &pickupOriginalAt, &pickupCookAtValue, &order.PickupLocationCode, &order.PickupAddress, &order.PickupInstructions,
 		&order.DeliveryTimeMode, &deliveryRequestedAt, &deliveryTargetAt, &order.DeliveryQueueDelayMinutes,
 		&estimatedReadyAt, &estimatedReadyUpdatedAt, &estimatedReadyBy); err != nil {
 		return core.Order{}, err
@@ -5328,7 +5344,7 @@ func scanOrderSummaries(rows pgx.Rows) ([]core.OrderSummary, error) {
 			&summary.FulfillmentType, &summary.FulfillmentStatus, &summary.PaymentMethod, &summary.PaymentStatus,
 			&summary.SubtotalMinor, &summary.DeliveryFeeMinor, &summary.TotalMinor, &summary.Currency,
 			&summary.Locale, &summary.Version, &summary.CreatedAt,
-			&pickup, &summary.DeliveryTimeMode, &deliveryRequested, &deliveryTarget,
+			&pickup, &summary.PickupLocationCode, &summary.DeliveryTimeMode, &deliveryRequested, &deliveryTarget,
 			&summary.DeliveryQueueDelayMinutes, &summary.KitchenQueuePosition, &estimatedReady, &ready, &delivered, &cancelled,
 			&locationVerified, &locationDistance,
 		); err != nil {
@@ -5453,7 +5469,7 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 	}
 	pickupRows, err := s.pool.Query(ctx, `
 		SELECT o.id, o.pickup_at, o.pickup_original_at, o.pickup_cook_at, o.kitchen_started_at, o.courier_started_at,
-			pickup_address_snapshot, pickup_instructions_snapshot, delivery_time_mode, delivery_requested_at,
+			pickup_location_code, pickup_address_snapshot, pickup_instructions_snapshot, delivery_time_mode, delivery_requested_at,
 			delivery_target_at, delivery_queue_delay_minutes,
 			CASE WHEN o.fulfillment_type='delivery' AND o.fulfillment_status='NEW' AND o.delivery_time_mode='ASAP' THEN (
 				SELECT COUNT(*)::int + 1 FROM orders q
@@ -5470,11 +5486,11 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 		var id uuid.UUID
 		var pickupAt, pickupOriginalAt, pickupCookAtValue, kitchenStartedAt, courierStartedAt, deliveryRequestedAt, deliveryTargetAt, estimatedReadyAt, estimatedReadyUpdatedAt sql.NullTime
 		var estimatedReadyBy uuid.NullUUID
-		var address, instructions string
+		var locationCode, address, instructions string
 		var deliveryMode string
 		var queueDelay int
 		var queuePosition int
-		if err := pickupRows.Scan(&id, &pickupAt, &pickupOriginalAt, &pickupCookAtValue, &kitchenStartedAt, &courierStartedAt, &address, &instructions,
+		if err := pickupRows.Scan(&id, &pickupAt, &pickupOriginalAt, &pickupCookAtValue, &kitchenStartedAt, &courierStartedAt, &locationCode, &address, &instructions,
 			&deliveryMode, &deliveryRequestedAt, &deliveryTargetAt, &queueDelay, &queuePosition, &estimatedReadyAt, &estimatedReadyUpdatedAt, &estimatedReadyBy); err != nil {
 			pickupRows.Close()
 			return nil, err
@@ -5495,6 +5511,7 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 		if courierStartedAt.Valid {
 			order.CourierStartedAt = &courierStartedAt.Time
 		}
+		order.PickupLocationCode = locationCode
 		order.PickupAddress = address
 		order.PickupInstructions = instructions
 		order.DeliveryTimeMode = deliveryMode

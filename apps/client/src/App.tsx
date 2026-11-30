@@ -139,7 +139,7 @@ function ClientMiniApp() {
   const availableCartLines = useMemo(() => cartLines.filter((line) => itemLookup.has(line.itemId)), [cartLines, itemLookup]);
   const availableAdditionLines = useMemo(() => additionLines.filter((line) => itemLookup.has(line.itemId)), [additionLines, itemLookup]);
   const checkoutCartKey = useMemo(() => checkoutCartSignature(availableCartLines), [availableCartLines]);
-  const checkoutSignature = useMemo(() => checkoutCartKey ? `${fulfillmentType}:${draft.pickupAt}:${draft.deliveryTimeMode}:${draft.deliveryRequestedAt}:${checkoutCartKey}` : "", [checkoutCartKey, draft.pickupAt, draft.deliveryRequestedAt, draft.deliveryTimeMode, fulfillmentType]);
+  const checkoutSignature = useMemo(() => checkoutCartKey ? `${fulfillmentType}:${draft.pickupLocationCode}:${draft.pickupAt}:${draft.deliveryTimeMode}:${draft.deliveryRequestedAt}:${checkoutCartKey}` : "", [checkoutCartKey, draft.pickupLocationCode, draft.pickupAt, draft.deliveryRequestedAt, draft.deliveryTimeMode, fulfillmentType]);
   const additionSignature = useMemo(() => checkoutCartSignature(availableAdditionLines), [availableAdditionLines]);
   const cartQuantity = availableCartLines.reduce((sum, line) => sum + line.quantity, 0);
   const additionQuantity = availableAdditionLines.reduce((sum, line) => sum + line.quantity, 0);
@@ -311,6 +311,15 @@ function ClientMiniApp() {
         if (draft.pickupAt && !slots.slots.some((slot) => slot.pickup_at === draft.pickupAt)) updateDraft({ pickupAt: "" });
       })
       .catch((err) => alive && setError(errorText(err, locale)));
+    return () => { alive = false; };
+  }, [token, route.name, fulfillmentType, locale, withAuth]);
+
+  useEffect(() => {
+    if (!token || route.name !== "checkout" || fulfillmentType !== "pickup") return;
+    let alive = true;
+    withAuth((authToken) => api.reservationLocations(authToken), token)
+      .then((result) => { if (alive) setReservationLocations(result.locations.filter((location) => location.code === "telep" || location.code === "podbara")); })
+      .catch((err) => { if (alive) setError(errorText(err, locale)); });
     return () => { alive = false; };
   }, [token, route.name, fulfillmentType, locale, withAuth]);
 
@@ -579,6 +588,7 @@ function ClientMiniApp() {
     const next = { ...draft, ...patch };
     setDraft(next);
     saveCheckoutDraft(next);
+    if (next.pickupLocationCode !== draft.pickupLocationCode) resetPendingIdempotencyKey();
     if (next.deliveryTimeMode !== draft.deliveryTimeMode || next.deliveryRequestedAt !== draft.deliveryRequestedAt) {
       setCalculation(null);
       setCashLocation(null);
@@ -705,6 +715,10 @@ function ClientMiniApp() {
       setError(checkoutCopy(locale).nextAddress);
       return;
     }
+    if (!deliverySelected && !reservationLocations.some((location) => location.code === draft.pickupLocationCode)) {
+      setError(checkoutCopy(locale).pickupLocationRequired);
+      return;
+    }
     if (!deliverySelected && !draft.pickupAt) {
       setError(checkoutCopy(locale).pickupTimeRequired);
       return;
@@ -742,6 +756,7 @@ function ClientMiniApp() {
           address: deliverySelected ? buildCheckoutAddress(draft, locale) : "",
           comment: draft.comment.trim(),
           fulfillment_type: fulfillmentType,
+          pickup_location_code: deliverySelected ? undefined : draft.pickupLocationCode,
           pickup_at: deliverySelected ? undefined : draft.pickupAt,
           delivery_time_mode: deliverySelected && deliveryTimingEnabled ? draft.deliveryTimeMode : undefined,
           delivery_requested_at: deliverySelected && deliveryTimingEnabled && draft.deliveryTimeMode === "SCHEDULED" ? draft.deliveryRequestedAt : undefined,
@@ -963,8 +978,7 @@ function ClientMiniApp() {
         deliverySlots={deliverySlots}
         deliveryTimingEnabled={deliveryTimingEnabled}
         deliveryMinimumOrderMinor={data.runtime?.delivery_minimum_order_minor ?? 0}
-        pickupAddress={data.runtime?.pickup_address || "Tako Lako, Novi Sad"}
-        pickupMapUrl={data.runtime?.pickup_map_url || ""}
+        pickupLocations={reservationLocations}
         pickupEnabled={data.runtime?.pickup_enabled !== false}
         paymentMethod={paymentMethod}
         paymentMethods={paymentMethods}
@@ -1778,8 +1792,7 @@ function Checkout({
   deliverySlots,
   deliveryTimingEnabled,
   deliveryMinimumOrderMinor,
-  pickupAddress,
-  pickupMapUrl,
+  pickupLocations,
   pickupEnabled,
   paymentMethod,
   paymentMethods,
@@ -1816,8 +1829,7 @@ function Checkout({
   deliverySlots: DeliverySlots | null;
   deliveryTimingEnabled: boolean;
   deliveryMinimumOrderMinor: number;
-  pickupAddress: string;
-  pickupMapUrl: string;
+  pickupLocations: ReservationLocation[];
   pickupEnabled: boolean;
   paymentMethod: Extract<PaymentMethod, "cash" | "crypto">;
   paymentMethods: Array<Extract<PaymentMethod, "cash" | "crypto">>;
@@ -1878,8 +1890,10 @@ function Checkout({
   const fulfillmentAvailable = deliverySelected ? deliveryEnabled : pickupEnabled;
   const addressReady = !deliverySelected || Boolean(draft.street.trim() && draft.houseNumber.trim());
   const pickupTimeReady = deliverySelected || (pickupEnabled && Boolean(draft.pickupAt));
+  const selectedPickupLocation = pickupLocations.find((location) => location.code === draft.pickupLocationCode);
+  const pickupLocationReady = deliverySelected || Boolean(selectedPickupLocation);
   const deliveryTimeReady = !deliverySelected || !deliveryTimingEnabled || draft.deliveryTimeMode === "ASAP" || Boolean(draft.deliveryRequestedAt);
-  const canSubmit = checkoutOpen && !submitting && fulfillmentAvailable && deliveryMinimumReady && addressReady && locationVerified && pickupTimeReady && deliveryTimeReady && termsAccepted;
+  const canSubmit = checkoutOpen && !submitting && fulfillmentAvailable && deliveryMinimumReady && addressReady && locationVerified && pickupLocationReady && pickupTimeReady && deliveryTimeReady && termsAccepted;
   const checkoutHint = !checkoutOpen
     ? checkoutClosedLabel
     : !fulfillmentAvailable
@@ -1888,6 +1902,8 @@ function Checkout({
       ? deliveryMinimumText(locale, deliveryMinimumOrderMinor, deliverySubtotal)
       : !addressReady
       ? copy.nextAddress
+      : !pickupLocationReady
+        ? copy.pickupLocationRequired
       : !pickupTimeReady
         ? copy.nextPickupTime
         : !deliveryTimeReady
@@ -2000,13 +2016,15 @@ function Checkout({
         )}
         {!deliverySelected && (
           <section className="pickup-checkout" aria-label={copy.pickupTitle}>
-            <div className="pickup-place">
-              <Icon name="location" size={22} />
-              <div>
-                <strong>{copy.pickupPlaceTitle}</strong>
-                <p>{pickupAddress}</p>
+            <div className="pickup-location-picker">
+              <strong>{copy.pickupChooseLocation}</strong>
+              <div className="pickup-location-options" role="radiogroup" aria-label={copy.pickupChooseLocation}>
+                {pickupLocations.map((location) => <button type="button" role="radio" disabled={submitting} aria-checked={draft.pickupLocationCode === location.code} className={draft.pickupLocationCode === location.code ? "active" : ""} key={location.code} onClick={() => onDraft({ pickupLocationCode: location.code })}>
+                  <strong>{reservationLocationName(location.code, locale, location.name)}</strong><span>{location.address}</span>
+                </button>)}
               </div>
-              {pickupMapUrl && <a href={pickupMapUrl} target="_blank" rel="noreferrer">{copy.openMap}</a>}
+              {!pickupLocations.length && <p>{copy.pickupLocationsLoading}</p>}
+              {selectedPickupLocation && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${selectedPickupLocation.address}, Novi Sad`)}`} target="_blank" rel="noreferrer">{copy.openMap}</a>}
             </div>
             <div className="pickup-time-picker">
               <strong>{copy.pickupTimeTitle}</strong>
@@ -2190,6 +2208,9 @@ function checkoutCopy(locale: Locale) {
       pickupDescription: "забрать в ресторане",
       pickupSelected: "Приготовим заказ к выбранному времени. Курьер этот заказ не получает.",
       pickupPlaceTitle: "Самовывоз из Tako Lako",
+      pickupChooseLocation: "Выберите адрес самовывоза",
+      pickupLocationRequired: "Выберите адрес самовывоза",
+      pickupLocationsLoading: "Загружаем адреса…",
       openMap: "Карта",
       pickupTimeTitle: "Когда вы заберёте заказ?",
       pickupTimeHint: "Выберите точное время — приготовим блюда непосредственно перед вашим приходом.",
@@ -2254,6 +2275,9 @@ function checkoutCopy(locale: Locale) {
       pickupDescription: "preuzimanje u restoranu",
       pickupSelected: "Porudžbinu pripremamo za izabrano vreme. Kurir ne dobija ovu porudžbinu.",
       pickupPlaceTitle: "Preuzimanje u Tako Lako",
+      pickupChooseLocation: "Izaberite adresu za preuzimanje",
+      pickupLocationRequired: "Izaberite adresu za preuzimanje",
+      pickupLocationsLoading: "Učitavamo adrese…",
       openMap: "Mapa",
       pickupTimeTitle: "Kada preuzimate porudžbinu?",
       pickupTimeHint: "Izaberite tačno vreme — jela pripremamo neposredno pre dolaska.",
@@ -2318,6 +2342,9 @@ function checkoutCopy(locale: Locale) {
       pickupDescription: "collect at the restaurant",
       pickupSelected: "We prepare the order for your selected time. The courier will not receive it.",
       pickupPlaceTitle: "Pickup from Tako Lako",
+      pickupChooseLocation: "Choose a pickup address",
+      pickupLocationRequired: "Choose a pickup address",
+      pickupLocationsLoading: "Loading addresses…",
       openMap: "Map",
       pickupTimeTitle: "When will you collect the order?",
       pickupTimeHint: "Choose an exact time — we prepare the food shortly before you arrive.",

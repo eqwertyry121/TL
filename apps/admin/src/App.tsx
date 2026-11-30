@@ -1705,6 +1705,7 @@ function OrderRow({ order, selected, onSelect }: { order: Order; selected: boole
           <strong>#{order.public_number}</strong>
           <span>{createdText(order.created_at)}</span>
         </span>
+        {order.fulfillment_type === "pickup" && <strong className="pickup-location-badge">{pickupLocationLabel(order)}</strong>}
         <OrderSummaryClientLink order={order} />
         <span className="order-row-items">{fulfillmentText(order)}{order.fulfillment_type === "pickup" && order.pickup_at ? ` ${pickupDateTime(order.pickup_at)}` : ""} · {adminPaymentText(order)}</span>
         <span className="order-row-preview">
@@ -1720,6 +1721,10 @@ function OrderRow({ order, selected, onSelect }: { order: Order; selected: boole
       </span>
     </button>
   );
+}
+
+function pickupLocationLabel(order: Order): string {
+  return order.pickup_location_code === "podbara" ? "САМОВЫВОЗ ПОДБАРА" : "САМОВЫВОЗ ТЕЛЕП";
 }
 
 function OrderDetailPanel({
@@ -1807,6 +1812,7 @@ function OrderDetailPanel({
         </div>
       </div>
 
+      {!deliveryOrder && <div className="pickup-location-banner">{pickupLocationLabel(order)}</div>}
       <div className="detail-money-grid">
         <div><span>Блюда</span><strong>{money(order.subtotal_minor)}</strong></div>
         <div><span>Доставка</span><strong>{order.delivery_fee_minor ? money(order.delivery_fee_minor) : "Бесплатно"}</strong></div>

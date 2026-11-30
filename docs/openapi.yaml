@@ -362,6 +362,10 @@ paths:
                   type: string
                   format: date-time
                   description: Required for pickup and forbidden for delivery. Must be one of the currently available slots.
+                pickup_location_code:
+                  type: string
+                  enum: [telep, podbara]
+                  description: Pickup point. Omitted by older clients means telep; forbidden for delivery.
                 delivery_time_mode:
                   type: string
                   enum: [ASAP, SCHEDULED]

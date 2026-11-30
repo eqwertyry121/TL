@@ -1581,6 +1581,9 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("open pickup slots for test: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE reservation_locations SET is_open=false WHERE code='podbara'`); err != nil {
+		t.Fatalf("close table reservations: %v", err)
+	}
 	// Use the next calendar day at noon so the token stays valid against
 	// PostgreSQL's real clock and the test does not depend on CI's wall-clock hour.
 	belgrade, err := time.LoadLocation("Europe/Belgrade")
@@ -1612,6 +1615,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 		CashLocationChallengeID: challenge.ID.String(),
 		Phone:                   phone,
 		FulfillmentType:         core.FulfillmentPickup,
+		PickupLocationCode:      "podbara",
 		PickupAt:                &slots.Slots[0].PickupAt,
 		PaymentMethod:           core.PaymentCash,
 		TermsAccepted:           true,
@@ -1622,6 +1626,16 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	}
 	if order.FulfillmentType != core.FulfillmentPickup || order.PickupAt == nil || order.PickupCookAt == nil || order.PickupAddress == "" {
 		t.Fatalf("pickup order snapshot mismatch: %+v", order)
+	}
+	if order.PickupLocationCode != "podbara" || order.PickupAddress != "Temerinska 44" {
+		t.Fatalf("pickup point mismatch: %+v", order)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE reservation_locations SET address='Changed address' WHERE code='podbara'`); err != nil {
+		t.Fatalf("change address: %v", err)
+	}
+	reloaded, err := st.ClientOrderByID(ctx, clientSession, order.ID)
+	if err != nil || reloaded.PickupLocationCode != "podbara" || reloaded.PickupAddress != "Temerinska 44" {
+		t.Fatalf("saved pickup snapshot changed: %+v, %v", reloaded, err)
 	}
 	adminAlertRows, err := pool.Query(ctx, `
 		SELECT event_key
@@ -1737,7 +1751,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kitchen orders: %v", err)
 	}
-	if len(kitchenOrders) != 1 || kitchenOrders[0].ID != order.ID || kitchenOrders[0].FulfillmentStatus != core.StatusReadyForPickup {
+	if len(kitchenOrders) != 1 || kitchenOrders[0].ID != order.ID || kitchenOrders[0].FulfillmentStatus != core.StatusReadyForPickup || kitchenOrders[0].PickupLocationCode != "podbara" {
 		t.Fatalf("pickup ready order should stay visible for kitchen handoff, got %+v", kitchenOrders)
 	}
 	delivered, err := st.MarkPickupCollected(ctx, kitchenSession, order.ID, "idem-pickup-collected", "request-hash-pickup-collected", ready.Version)

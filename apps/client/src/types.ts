@@ -94,6 +94,7 @@ export interface CheckoutDraft {
   entrance: string;
   comment: string;
   fulfillmentType: FulfillmentType;
+  pickupLocationCode: string;
   pickupAt: string;
   deliveryTimeMode: DeliveryTimeMode;
   deliveryRequestedAt: string;
@@ -152,6 +153,7 @@ export interface CreateOrderInput {
   address: string;
   comment: string;
   fulfillment_type: FulfillmentType;
+  pickup_location_code?: string;
   pickup_at?: string;
   delivery_time_mode?: DeliveryTimeMode;
   delivery_requested_at?: string;
