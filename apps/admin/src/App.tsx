@@ -541,14 +541,6 @@ export function App() {
 		setUpdatingLocation("");
 	}
 
-	async function togglePickupLocation(location: ReservationLocation) {
-		if (updatingLocation) return;
-		setUpdatingLocation(location.code);
-		const updated = await run((authToken) => api.setPickupLocation(authToken, location.code, !location.pickup_open), { reload: false, successMessage: location.pickup_open ? "Самовывоз закрыт" : "Самовывоз открыт" });
-		if (updated) setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item));
-		setUpdatingLocation("");
-	}
-
   async function setDeliveryEnabled(enabled: boolean) {
     if (!settings) return;
     await run(
@@ -570,7 +562,7 @@ export function App() {
       ) : <SectionSkeleton title="Главная" />;
     }
     if (tab === "orders") return <OrdersTab orders={orders} page={ordersPage} initialView={ordersInitialView} onLoad={loadOrders} onLoadOrder={loadOrderDetail} onAction={run} />;
-		if (tab === "reservations") return <ReservationsTab reservations={reservations} locations={reservationLocations} updatingLocation={updatingLocation} focusDate={reservationFocusDate} onToggleLocation={toggleReservationLocation} onTogglePickup={togglePickupLocation} onCancel={cancelBooking} onLoadDate={loadReservationsOnDate} onLoadSettings={loadReservationSettings} onAction={run} onLocationUpdated={(updated) => setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item))} />;
+		if (tab === "reservations") return <ReservationsTab reservations={reservations} locations={reservationLocations} updatingLocation={updatingLocation} focusDate={reservationFocusDate} onToggleLocation={toggleReservationLocation} onCancel={cancelBooking} onLoadDate={loadReservationsOnDate} onLoadSettings={loadReservationSettings} onAction={run} onLocationUpdated={(updated) => setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item))} />;
     if (tab === "menu") return <MenuTab menu={menu} onAction={run} />;
     if (tab === "schedule") {
       return schedule.length && dashboard && settings ? (
@@ -1273,13 +1265,12 @@ function DishForm({
   );
 }
 
-function ReservationsTab({ reservations, locations, updatingLocation, focusDate, onToggleLocation, onTogglePickup, onCancel, onLoadDate, onLoadSettings, onAction, onLocationUpdated }: {
+function ReservationsTab({ reservations, locations, updatingLocation, focusDate, onToggleLocation, onCancel, onLoadDate, onLoadSettings, onAction, onLocationUpdated }: {
   reservations: Reservation[];
   locations: ReservationLocation[];
   updatingLocation: string;
   focusDate: string;
   onToggleLocation(location: ReservationLocation): void;
-  onTogglePickup(location: ReservationLocation): void;
   onCancel(reservation: Reservation): Promise<boolean>;
   onLoadDate(date: string, signal?: AbortSignal): Promise<{ reservations: Reservation[] } | undefined>;
   onLoadSettings(code: string): Promise<ReservationLocationSettings | undefined>;
@@ -1328,15 +1319,6 @@ function ReservationsTab({ reservations, locations, updatingLocation, focusDate,
 						<button type="button" disabled={Boolean(settingsLoading)} onClick={() => void openSettings(location)}>{settingsLoading === location.code ? "Загружаем…" : "Настроить"}</button>
 						<button type="button" className={location.is_open ? "danger-outline" : "secondary"} disabled={Boolean(updatingLocation)} onClick={() => onToggleLocation(location)}>{location.is_open ? "Закрыть" : "Открыть"}</button>
 					</div>
-				</div>
-			))}
-		</section>
-		<section className="panel reservation-location-panel">
-			<div className="section-heading"><h2>Самовывоз по адресам</h2></div>
-			{locations.length === 0 ? <p>Загружаем точки…</p> : locations.map((location) => (
-				<div className="reservation-location-row" key={location.code}>
-					<div className="reservation-location-info"><strong>{reservationLocationName(location.code, "ru", location.name)}</strong><span>{location.address}</span><small>{location.pickup_open ? "Самовывоз открыт" : "Самовывоз закрыт"}</small></div>
-					<div className="reservation-location-actions"><button type="button" className={location.pickup_open ? "danger-outline" : "secondary"} disabled={Boolean(updatingLocation)} onClick={() => onTogglePickup(location)}>{location.pickup_open ? "Закрыть самовывоз" : "Открыть самовывоз"}</button></div>
 				</div>
 			))}
 		</section>
@@ -1723,7 +1705,6 @@ function OrderRow({ order, selected, onSelect }: { order: Order; selected: boole
           <strong>#{order.public_number}</strong>
           <span>{createdText(order.created_at)}</span>
         </span>
-        {order.fulfillment_type === "pickup" && <strong className="pickup-location-badge">{pickupLocationLabel(order)}</strong>}
         <OrderSummaryClientLink order={order} />
         <span className="order-row-items">{fulfillmentText(order)}{order.fulfillment_type === "pickup" && order.pickup_at ? ` ${pickupDateTime(order.pickup_at)}` : ""} · {adminPaymentText(order)}</span>
         <span className="order-row-preview">
@@ -1739,10 +1720,6 @@ function OrderRow({ order, selected, onSelect }: { order: Order; selected: boole
       </span>
     </button>
   );
-}
-
-function pickupLocationLabel(order: Order): string {
-  return order.pickup_location_code === "podbara" ? "САМОВЫВОЗ ПОДБАРА" : "САМОВЫВОЗ ТЕЛЕП";
 }
 
 function OrderDetailPanel({
@@ -1830,7 +1807,6 @@ function OrderDetailPanel({
         </div>
       </div>
 
-      {!deliveryOrder && <div className="pickup-location-banner">{pickupLocationLabel(order)}</div>}
       <div className="detail-money-grid">
         <div><span>Блюда</span><strong>{money(order.subtotal_minor)}</strong></div>
         <div><span>Доставка</span><strong>{order.delivery_fee_minor ? money(order.delivery_fee_minor) : "Бесплатно"}</strong></div>

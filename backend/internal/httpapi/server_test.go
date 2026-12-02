@@ -46,6 +46,16 @@ func TestPerformanceBeaconAcceptsSafePayload(t *testing.T) {
 	}
 }
 
+func TestCreateOrderRejectsStalePodbaraCheckout(t *testing.T) {
+	server := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/orders", strings.NewReader(`{"fulfillment_type":"pickup","pickup_location_code":"podbara"}`))
+	w := httptest.NewRecorder()
+	server.createOrder(w, req)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"PICKUP_UNAVAILABLE"`) {
+		t.Fatalf("status = %d, want 409 PICKUP_UNAVAILABLE; body=%s", w.Code, w.Body.String())
+	}
+}
+
 func TestProductionMiniAppLocationRequiresSession(t *testing.T) {
 	server := New(config.Config{Env: "production"}, nil)
 	w := httptest.NewRecorder()

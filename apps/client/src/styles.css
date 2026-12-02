@@ -3546,8 +3546,3 @@ body {
   letter-spacing: .06em;
   vertical-align: middle;
 }
-.pickup-location-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem; margin:.7rem 0; }
-.pickup-location-options button { display:grid; gap:.3rem; min-width:0; padding:.85rem; text-align:left; border:1px solid #ddcdbd; border-radius:14px; background:#faf6ee; color:inherit; }
-.pickup-location-options button.active { border-color:var(--color-primary); box-shadow:0 0 0 1px var(--color-primary); }
-.pickup-location-options button span { font-size:.85rem; overflow-wrap:anywhere; }
-.pickup-location-picker a { color:var(--color-primary); font-weight:700; }

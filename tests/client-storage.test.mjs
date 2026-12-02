@@ -89,7 +89,6 @@ test("client storage helpers survive unavailable browser storage", () => {
       entrance: "",
       comment: "",
       fulfillmentType: "delivery",
-      pickupLocationCode: "",
       pickupAt: "",
       deliveryTimeMode: "ASAP",
       deliveryRequestedAt: "",

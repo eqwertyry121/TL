@@ -71,7 +71,6 @@ const emptyCheckoutDraft = (): CheckoutDraft => ({
   entrance: "",
   comment: "",
   fulfillmentType: "delivery",
-  pickupLocationCode: "",
   pickupAt: "",
   deliveryTimeMode: "ASAP",
   deliveryRequestedAt: "",

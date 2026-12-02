@@ -39,26 +39,6 @@ func (s *Server) adminSetReservationLocation(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, location)
 }
 
-func (s *Server) adminSetPickupLocation(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		IsOpen *bool `json:"is_open"`
-	}
-	if err := decodeJSON(r, &input); err != nil {
-		writeError(w, err)
-		return
-	}
-	if input.IsOpen == nil {
-		writeError(w, core.ErrInvalidInput)
-		return
-	}
-	location, err := s.store.SetPickupLocationOpen(r.Context(), mustSession(r), chi.URLParam(r, "code"), *input.IsOpen)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, location)
-}
-
 func (s *Server) reservationAvailability(w http.ResponseWriter, r *http.Request) {
 	guests := 2
 	if raw := strings.TrimSpace(r.URL.Query().Get("guests")); raw != "" {

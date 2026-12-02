@@ -242,7 +242,6 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/admin/reservations", s.adminCreateReservation)
 			r.Put("/admin/reservations/{id}", s.adminUpdateReservation)
 			r.Put("/admin/reservation-locations/{code}", s.adminSetReservationLocation)
-			r.Put("/admin/pickup-locations/{code}", s.adminSetPickupLocation)
 			r.Get("/admin/reservation-locations/{code}/settings", s.adminReservationSettings)
 			r.Put("/admin/reservation-locations/{code}/settings", s.adminUpdateReservationSettings)
 			r.Post("/admin/reservation-tables", s.adminCreateReservationTable)
@@ -1152,14 +1151,23 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	var req store.CreateOrderInput
+	var req struct {
+		store.CreateOrderInput
+		PickupLocationCode string `json:"pickup_location_code"`
+	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		writeError(w, err)
 		return
 	}
+	// An open checkout from the previous release can still request Podbara.
+	// The single-address backend must not silently send that order to Telep.
+	if location := strings.ToLower(strings.TrimSpace(req.PickupLocationCode)); location != "" && location != "telep" {
+		writeError(w, core.ErrPickupUnavailable)
+		return
+	}
 	session := mustSession(r)
 	req.AllowConcurrentActiveOrders = s.allowsConcurrentDevOrders(session)
-	order, err := s.store.CreateCashOrder(r.Context(), session, req, r.Header.Get("Idempotency-Key"), bodyHash(raw), s.now())
+	order, err := s.store.CreateCashOrder(r.Context(), session, req.CreateOrderInput, r.Header.Get("Idempotency-Key"), bodyHash(raw), s.now())
 	if err != nil {
 		writeError(w, err)
 		return

@@ -274,7 +274,6 @@ type ReservationLocation struct {
 	MaxGuests    int    `json:"max_guests"`
 	Mode         string `json:"booking_mode"`
 	IsOpen       bool   `json:"is_open"`
-	PickupOpen   bool   `json:"pickup_open"`
 	SeatCapacity int    `json:"seat_capacity"`
 	StepMinutes  int    `json:"slot_step_minutes"`
 	Duration     int    `json:"duration_minutes"`
@@ -490,7 +489,6 @@ type Order struct {
 	PickupAt                   *time.Time        `json:"pickup_at,omitempty"`
 	PickupOriginalAt           *time.Time        `json:"pickup_original_at,omitempty"`
 	PickupCookAt               *time.Time        `json:"pickup_cook_at,omitempty"`
-	PickupLocationCode         string            `json:"pickup_location_code,omitempty"`
 	PickupAddress              string            `json:"pickup_address,omitempty"`
 	PickupInstructions         string            `json:"pickup_instructions,omitempty"`
 	DeliveryTimeMode           string            `json:"delivery_time_mode,omitempty"`
@@ -532,7 +530,6 @@ type OrderSummary struct {
 	CreatedAt                  time.Time         `json:"created_at"`
 	ReadyAt                    *time.Time        `json:"ready_at,omitempty"`
 	PickupAt                   *time.Time        `json:"pickup_at,omitempty"`
-	PickupLocationCode         string            `json:"pickup_location_code,omitempty"`
 	DeliveryTimeMode           string            `json:"delivery_time_mode,omitempty"`
 	DeliveryRequestedAt        *time.Time        `json:"delivery_requested_at,omitempty"`
 	DeliveryTargetAt           *time.Time        `json:"delivery_target_at,omitempty"`

@@ -116,7 +116,6 @@ export interface ReservationLocation {
   max_guests: number;
   booking_mode: "tables" | "seats";
   is_open: boolean;
-  pickup_open: boolean;
   seat_capacity: number;
   slot_step_minutes: number;
   duration_minutes: number;
@@ -278,7 +277,6 @@ export interface OrderSummary {
   courier_started_at?: string;
   ready_at?: string;
   pickup_at?: string;
-  pickup_location_code?: string;
   delivery_time_mode?: DeliveryTimeMode;
   delivery_requested_at?: string;
   delivery_target_at?: string;

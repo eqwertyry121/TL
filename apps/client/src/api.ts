@@ -267,7 +267,6 @@ function demoApi(): Api {
       if (input.fulfillment_type === "delivery" && !runtime.delivery_enabled) {
         throw apiError("DELIVERY_UNAVAILABLE");
       }
-      if (input.fulfillment_type === "pickup" && demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "telep"))?.pickup_open === false) throw apiError("PICKUP_UNAVAILABLE");
       const decoded = loadDemoCalculation(input.calculation_token);
       const decodedFulfillmentType = decoded.fulfillment_type || "delivery";
       if (decodedFulfillmentType !== input.fulfillment_type) {
@@ -294,8 +293,6 @@ function demoApi(): Api {
         version: 1,
         created_at: new Date().toISOString(),
         pickup_at: input.fulfillment_type === "pickup" ? input.pickup_at : undefined,
-        pickup_location_code: input.fulfillment_type === "pickup" ? input.pickup_location_code || "telep" : undefined,
-        pickup_address: input.fulfillment_type === "pickup" ? demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "telep"))?.address : undefined,
         can_add_items: true,
         add_items_until: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
         items: decoded.items.map((item) => ({
