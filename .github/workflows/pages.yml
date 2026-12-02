@@ -1,6 +1,9 @@
 name: Deploy GitHub Pages
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pages.yml]
   workflow_run:
     workflows:
       - Backend CI
@@ -22,7 +25,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
