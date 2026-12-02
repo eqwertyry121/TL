@@ -19,6 +19,19 @@ func (s *Server) reservationLocations(w http.ResponseWriter, r *http.Request) {
 	writeConditionalJSON(w, r, http.StatusOK, map[string]any{"locations": locations}, "private, no-cache, no-store")
 }
 
+func (s *Server) locations(w http.ResponseWriter, r *http.Request) {
+	locations, err := s.store.Locations(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	result := make([]map[string]string, 0, len(locations))
+	for _, location := range locations {
+		result = append(result, map[string]string{"code": location.Code, "name": location.Name, "address": location.Address})
+	}
+	writeConditionalJSON(w, r, http.StatusOK, map[string]any{"locations": result}, "public, max-age=0, must-revalidate")
+}
+
 func (s *Server) adminSetReservationLocation(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		IsOpen *bool `json:"is_open"`

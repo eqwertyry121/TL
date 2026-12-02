@@ -331,17 +331,18 @@ type ScheduleDay struct {
 }
 
 type AdminCategory struct {
-	ID        uuid.UUID `json:"id"`
-	TitleRU   string    `json:"title_ru"`
-	TitleSR   string    `json:"title_sr"`
-	TitleEN   string    `json:"title_en"`
-	SortOrder int       `json:"sort_order"`
-	Visible   bool      `json:"visible"`
-	Archived  bool      `json:"archived"`
-	ItemCount int       `json:"item_count"`
-	Version   int       `json:"version"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	LocationCode string    `json:"location_code"`
+	ID           uuid.UUID `json:"id"`
+	TitleRU      string    `json:"title_ru"`
+	TitleSR      string    `json:"title_sr"`
+	TitleEN      string    `json:"title_en"`
+	SortOrder    int       `json:"sort_order"`
+	Visible      bool      `json:"visible"`
+	Archived     bool      `json:"archived"`
+	ItemCount    int       `json:"item_count"`
+	Version      int       `json:"version"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type AdminMenuItem struct {
@@ -464,6 +465,7 @@ type VerifiedContact struct {
 }
 
 type Order struct {
+	MenuLocationCode           string            `json:"menu_location_code"`
 	ID                         uuid.UUID         `json:"id"`
 	PublicNumber               int               `json:"public_number"`
 	ClientUserID               uuid.UUID         `json:"client_user_id,omitempty"`
@@ -514,6 +516,7 @@ type Order struct {
 }
 
 type OrderSummary struct {
+	MenuLocationCode           string            `json:"menu_location_code"`
 	ID                         uuid.UUID         `json:"id"`
 	PublicNumber               int               `json:"public_number"`
 	ClientUsername             string            `json:"client_username,omitempty"`

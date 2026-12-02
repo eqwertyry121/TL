@@ -68,6 +68,7 @@ var ownerTesterTelegramIDs = map[int64]struct{}{
 }
 
 type CreateOrderInput struct {
+	MenuLocationCode            string               `json:"menu_location_code"`
 	CalculationToken            string               `json:"calculation_token"`
 	CashLocationChallengeID     string               `json:"cash_location_challenge_id"`
 	Phone                       string               `json:"phone"`
@@ -102,12 +103,13 @@ type AddOrderItemsInput struct {
 }
 
 type UpsertCategoryInput struct {
-	TitleRU   string `json:"title_ru"`
-	TitleSR   string `json:"title_sr"`
-	TitleEN   string `json:"title_en"`
-	SortOrder int    `json:"sort_order"`
-	Visible   bool   `json:"visible"`
-	Version   int    `json:"version"`
+	LocationCode string `json:"location_code"`
+	TitleRU      string `json:"title_ru"`
+	TitleSR      string `json:"title_sr"`
+	TitleEN      string `json:"title_en"`
+	SortOrder    int    `json:"sort_order"`
+	Visible      bool   `json:"visible"`
+	Version      int    `json:"version"`
 }
 
 type UpsertMenuItemInput struct {
@@ -1084,14 +1086,18 @@ func (s *Store) Menu(ctx context.Context, locale string) ([]core.Category, error
 }
 
 func (s *Store) MenuWithRevision(ctx context.Context, locale string) (int64, []core.Category, error) {
+	return s.LocationMenuWithRevision(ctx, locale, "telep")
+}
+
+func (s *Store) LocationMenuWithRevision(ctx context.Context, locale, location string) (int64, []core.Category, error) {
 	catRows, err := s.pool.Query(ctx, `
 		SELECT s.menu_revision, COALESCE(c.id::text, ''), COALESCE(c.title_ru, ''), COALESCE(c.title_sr, ''),
 			COALESCE(c.title_en, ''), COALESCE(c.sort_order, 0)
 		FROM app_settings s
-		LEFT JOIN categories c ON c.visible=true AND c.archived=false
+		LEFT JOIN categories c ON c.visible=true AND c.archived=false AND c.location_code=$1
 		WHERE s.id=true
 		ORDER BY c.sort_order NULLS LAST, c.title_ru NULLS LAST
-	`)
+	`, location)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1129,8 +1135,9 @@ func (s *Store) MenuWithRevision(ctx context.Context, locale string) (int64, []c
 		FROM menu_items mi
 		LEFT JOIN menu_media mm ON mm.display_path=mi.photo_path
 		WHERE mi.visible=true AND mi.archived=false
+		  AND mi.category_id IN (SELECT id FROM categories WHERE location_code=$1 AND visible AND NOT archived)
 		ORDER BY CASE WHEN mi.discount_percent > 0 THEN 0 ELSE 1 END, mi.sort_order, mi.title_ru
-	`)
+	`, location)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1176,7 +1183,7 @@ func (s *Store) AdminCategories(ctx context.Context, sess core.Session) ([]core.
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id, c.title_ru, c.title_sr, c.title_en, c.sort_order, c.visible, c.archived,
-			COUNT(mi.id)::int AS item_count, c.version, c.created_at, c.updated_at
+			COUNT(mi.id)::int AS item_count, c.version, c.created_at, c.updated_at, c.location_code
 		FROM categories c
 		LEFT JOIN menu_items mi ON mi.category_id=c.id AND mi.archived=false
 		GROUP BY c.id
@@ -1189,7 +1196,7 @@ func (s *Store) AdminCategories(ctx context.Context, sess core.Session) ([]core.
 	categories := []core.AdminCategory{}
 	for rows.Next() {
 		var cat core.AdminCategory
-		if err := rows.Scan(&cat.ID, &cat.TitleRU, &cat.TitleSR, &cat.TitleEN, &cat.SortOrder, &cat.Visible, &cat.Archived, &cat.ItemCount, &cat.Version, &cat.CreatedAt, &cat.UpdatedAt); err != nil {
+		if err := rows.Scan(&cat.ID, &cat.TitleRU, &cat.TitleSR, &cat.TitleEN, &cat.SortOrder, &cat.Visible, &cat.Archived, &cat.ItemCount, &cat.Version, &cat.CreatedAt, &cat.UpdatedAt, &cat.LocationCode); err != nil {
 			return nil, err
 		}
 		categories = append(categories, cat)
@@ -1285,6 +1292,10 @@ func (s *Store) CreateCategory(ctx context.Context, sess core.Session, input Ups
 	if !validCategoryInput(input) {
 		return core.AdminCategory{}, core.ErrInvalidInput
 	}
+	location, err := core.MenuLocation(input.LocationCode)
+	if err != nil {
+		return core.AdminCategory{}, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return core.AdminCategory{}, err
@@ -1292,10 +1303,10 @@ func (s *Store) CreateCategory(ctx context.Context, sess core.Session, input Ups
 	defer rollback(ctx, tx)
 	var id uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO categories (title_ru, title_sr, title_en, sort_order, visible)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO categories (title_ru, title_sr, title_en, sort_order, visible, location_code)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id
-	`, safe(input.TitleRU), safe(input.TitleSR), safe(input.TitleEN), input.SortOrder, input.Visible).Scan(&id)
+	`, safe(input.TitleRU), safe(input.TitleSR), safe(input.TitleEN), input.SortOrder, input.Visible, location).Scan(&id)
 	if err != nil {
 		return core.AdminCategory{}, err
 	}
@@ -1542,6 +1553,8 @@ func (s *Store) UpdateMenuItem(ctx context.Context, sess core.Session, id uuid.U
 			allergen_text_ru=$13, allergen_text_sr=$14, allergen_text_en=$15, sort_order=$16, visible=$17,
 			version=version+1, updated_at=now()
 		WHERE id=$18 AND version=$19 AND archived=false
+		  AND (SELECT location_code FROM categories WHERE id=menu_items.category_id)
+		    = (SELECT location_code FROM categories WHERE id=$1)
 	`, input.CategoryID, safe(input.TitleRU), safe(input.TitleSR), safe(input.TitleEN), safe(input.DescriptionRU), safe(input.DescriptionSR),
 		safe(input.DescriptionEN), input.PriceMinor, input.DiscountPercent, safe(input.PhotoPath), safe(input.WeightText), input.MinQuantity,
 		safe(input.AllergenTextRU), safe(input.AllergenTextSR), safe(input.AllergenTextEN), input.SortOrder, input.Visible, id, input.Version)
@@ -1721,6 +1734,10 @@ func (s *Store) CalculateForFulfillment(ctx context.Context, sess core.Session, 
 }
 
 func (s *Store) CalculateForFulfillmentTiming(ctx context.Context, sess core.Session, input []core.CartItemInput, fulfillmentType core.FulfillmentType, timing DeliveryTimingInput, now time.Time) (core.Calculation, error) {
+	return s.CalculateForMenu(ctx, sess, input, fulfillmentType, timing, now, "telep")
+}
+
+func (s *Store) CalculateForMenu(ctx context.Context, sess core.Session, input []core.CartItemInput, fulfillmentType core.FulfillmentType, timing DeliveryTimingInput, now time.Time, location string) (core.Calculation, error) {
 	if sess.ActiveRole != core.RoleClient {
 		return core.Calculation{}, core.ErrForbidden
 	}
@@ -1728,11 +1745,15 @@ func (s *Store) CalculateForFulfillmentTiming(ctx context.Context, sess core.Ses
 	if err != nil {
 		return core.Calculation{}, err
 	}
+	location, err = core.MenuLocation(location)
+	if err != nil {
+		return core.Calculation{}, err
+	}
 	settings, err := s.Settings(ctx)
 	if err != nil {
 		return core.Calculation{}, err
 	}
-	if fulfillmentType == core.FulfillmentDelivery && !settings.DeliveryEnabled {
+	if fulfillmentType == core.FulfillmentDelivery && (!settings.DeliveryEnabled || location != "telep") {
 		return core.Calculation{}, core.ErrDeliveryUnavailable
 	}
 	quantities := map[uuid.UUID]int{}
@@ -1776,8 +1797,8 @@ func (s *Store) CalculateForFulfillmentTiming(ctx context.Context, sess core.Ses
 			SELECT mi.id, mi.title_ru, mi.discounted_price_minor, mi.version, mi.min_quantity
 			FROM menu_items mi
 			JOIN categories c ON c.id=mi.category_id
-			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false
-	`, ids)
+			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false AND c.location_code=$2
+	`, ids, location)
 	if err != nil {
 		return core.Calculation{}, err
 	}
@@ -1838,9 +1859,9 @@ func (s *Store) CalculateForFulfillmentTiming(ctx context.Context, sess core.Ses
 	}
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO calculation_tokens (token_hash, user_id, items_json, fulfillment_type, subtotal_minor, delivery_fee_minor,
-			total_minor, currency, expires_at, purpose)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'order')
-	`, tokenHash, sess.UserID, itemsJSON, string(calc.FulfillmentType), calc.SubtotalMinor, calc.DeliveryFeeMinor, calc.TotalMinor, calc.Currency, calc.ExpiresAt)
+			total_minor, currency, expires_at, purpose, menu_location_code)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'order', $10)
+	`, tokenHash, sess.UserID, itemsJSON, string(calc.FulfillmentType), calc.SubtotalMinor, calc.DeliveryFeeMinor, calc.TotalMinor, calc.Currency, calc.ExpiresAt, location)
 	if err != nil {
 		return core.Calculation{}, err
 	}
@@ -1946,7 +1967,8 @@ func (s *Store) calculateItems(ctx context.Context, userID uuid.UUID, input []co
 			FROM menu_items mi
 			JOIN categories c ON c.id=mi.category_id
 			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false
-	`, ids)
+			  AND c.location_code=(SELECT menu_location_code FROM orders WHERE id=$2)
+	`, ids, orderID)
 	if err != nil {
 		return core.Calculation{}, err
 	}
@@ -2015,7 +2037,7 @@ func (s *Store) calculateItems(ctx context.Context, userID uuid.UUID, input []co
 	return calc, nil
 }
 
-func (s *Store) revalidateCalculationTx(ctx context.Context, tx pgx.Tx, items []core.CalculatedItem, storedSubtotal, storedDelivery, storedTotal int, storedCurrency string, fulfillmentType core.FulfillmentType) ([]core.CalculatedItem, int, int, int, string, error) {
+func (s *Store) revalidateCalculationTx(ctx context.Context, tx pgx.Tx, items []core.CalculatedItem, storedSubtotal, storedDelivery, storedTotal int, storedCurrency string, fulfillmentType core.FulfillmentType, location string) ([]core.CalculatedItem, int, int, int, string, error) {
 	if len(items) == 0 {
 		return nil, 0, 0, 0, "", core.ErrInvalidQuantity
 	}
@@ -2031,7 +2053,7 @@ func (s *Store) revalidateCalculationTx(ctx context.Context, tx pgx.Tx, items []
 	`).Scan(&currentCurrency, &currentDelivery, &currentDeliveryMinimum, &maxItemQuantity, &deliveryEnabled); err != nil {
 		return nil, 0, 0, 0, "", err
 	}
-	if fulfillmentType == core.FulfillmentDelivery && !deliveryEnabled {
+	if fulfillmentType == core.FulfillmentDelivery && (!deliveryEnabled || location != "telep") {
 		return nil, 0, 0, 0, "", core.ErrDeliveryUnavailable
 	}
 	if fulfillmentType == core.FulfillmentPickup {
@@ -2060,7 +2082,8 @@ func (s *Store) revalidateCalculationTx(ctx context.Context, tx pgx.Tx, items []
 			AND mi.archived=false
 			AND c.visible=true
 			AND c.archived=false
-	`, ids)
+			AND c.location_code=$2
+	`, ids, location)
 	if err != nil {
 		return nil, 0, 0, 0, "", err
 	}
@@ -2187,7 +2210,8 @@ func (s *Store) revalidateAdditionCalculationTx(ctx context.Context, tx pgx.Tx, 
 			AND mi.archived=false
 			AND c.visible=true
 			AND c.archived=false
-	`, ids)
+			AND c.location_code=(SELECT menu_location_code FROM orders WHERE id=$2)
+	`, ids, orderID)
 	if err != nil {
 		return nil, 0, "", err
 	}
@@ -2657,15 +2681,19 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if err != nil {
 		return core.Order{}, err
 	}
-	if fulfillmentType == core.FulfillmentDelivery && !settings.DeliveryEnabled {
+	menuLocation, err := core.MenuLocation(input.MenuLocationCode)
+	if err != nil {
+		return core.Order{}, err
+	}
+	if fulfillmentType == core.FulfillmentDelivery && (!settings.DeliveryEnabled || menuLocation != "telep") {
 		return core.Order{}, core.ErrDeliveryUnavailable
 	}
 	pickupLocation := strings.ToLower(strings.TrimSpace(input.PickupLocationCode))
 	if fulfillmentType == core.FulfillmentPickup {
 		if pickupLocation == "" {
-			pickupLocation = "telep"
-		} // Existing clients used Telep.
-		if pickupLocation != "telep" && pickupLocation != "podbara" {
+			pickupLocation = menuLocation
+		}
+		if pickupLocation != menuLocation {
 			return core.Order{}, core.ErrInvalidInput
 		}
 	} else if pickupLocation != "" {
@@ -2736,14 +2764,14 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	tokenHash := hashString(input.CalculationToken)
 	var rawItems []byte
 	var subtotal, delivery, total int
-	var currency string
+	var currency, tokenMenuLocation string
 	var tokenFulfillmentType core.FulfillmentType
 	err = tx.QueryRow(ctx, `
-		SELECT items_json, fulfillment_type, subtotal_minor, delivery_fee_minor, total_minor, currency
+		SELECT items_json, fulfillment_type, subtotal_minor, delivery_fee_minor, total_minor, currency, menu_location_code
 		FROM calculation_tokens
 		WHERE token_hash=$1 AND user_id=$2 AND purpose='order' AND used_at IS NULL AND expires_at > now()
 		FOR UPDATE
-	`, tokenHash, sess.UserID).Scan(&rawItems, &tokenFulfillmentType, &subtotal, &delivery, &total, &currency)
+	`, tokenHash, sess.UserID).Scan(&rawItems, &tokenFulfillmentType, &subtotal, &delivery, &total, &currency, &tokenMenuLocation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Order{}, core.ErrCalculationExpired
 	}
@@ -2755,10 +2783,10 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 		return core.Order{}, err
 	}
 	tokenFulfillmentType, err = normalizeFulfillmentType(tokenFulfillmentType)
-	if err != nil || tokenFulfillmentType != fulfillmentType {
+	if err != nil || tokenFulfillmentType != fulfillmentType || tokenMenuLocation != menuLocation {
 		return core.Order{}, core.ErrCalculationExpired
 	}
-	items, subtotal, delivery, total, currency, err = s.revalidateCalculationTx(ctx, tx, items, subtotal, delivery, total, currency, fulfillmentType)
+	items, subtotal, delivery, total, currency, err = s.revalidateCalculationTx(ctx, tx, items, subtotal, delivery, total, currency, fulfillmentType, menuLocation)
 	if err != nil {
 		return core.Order{}, err
 	}
@@ -2817,14 +2845,14 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 			total_minor, currency, phone_ciphertext, phone_hash, address_ciphertext, customer_comment, locale,
 			terms_version, terms_accepted_at, cash_location_challenge_id, cash_location_verified_at, cash_location_distance_meters,
 			pickup_at, pickup_original_at, pickup_cook_at, pickup_address_snapshot, pickup_instructions_snapshot,
-			delivery_time_mode, delivery_requested_at, delivery_target_at, delivery_queue_delay_minutes, dev_concurrent_order, pickup_location_code
+			delivery_time_mode, delivery_requested_at, delivery_target_at, delivery_queue_delay_minutes, dev_concurrent_order, pickup_location_code, menu_location_code
 		)
-		VALUES ($1, $2, 'NEW', 'cash', 'CASH_PENDING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13, $14, $15, $16, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+		VALUES ($1, $2, 'NEW', 'cash', 'CASH_PENDING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13, $14, $15, $16, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 		RETURNING id, public_number, created_at
 	`, sess.UserID, string(fulfillmentType), subtotal, delivery, total, currency, phoneCipher, phoneHash, addressCipher, comment, localeOrDefault(input.Locale),
 		termsVersion, uuidSQL(cashLocationChallengeID), timeSQL(cashLocationVerifiedAt), intSQL(cashLocationDistance),
 		timeSQL(pickupAt), timeSQL(pickupCookAtValue), pickupAddress, pickupInstructionsForLocale(fulfillmentType, settings, input.Locale),
-		deliveryTimeMode, timeSQL(deliveryRequestedAt), timeSQL(deliveryTargetAt), deliveryQueueDelayMinutes, input.AllowConcurrentActiveOrders, pickupLocation).
+		deliveryTimeMode, timeSQL(deliveryRequestedAt), timeSQL(deliveryTargetAt), deliveryQueueDelayMinutes, input.AllowConcurrentActiveOrders, pickupLocation, menuLocation).
 		Scan(&orderID, &publicNumber, &createdAt)
 	if err != nil {
 		if isUniqueViolation(err, "idx_orders_one_active_per_client") {
@@ -2926,6 +2954,7 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 		PickupOriginalAt:           pickupAt,
 		PickupCookAt:               pickupCookAtValue,
 		PickupLocationCode:         pickupLocation,
+		MenuLocationCode:           menuLocation,
 		PickupAddress:              pickupAddress,
 		PickupInstructions:         pickupInstructionsForLocale(fulfillmentType, settings, input.Locale),
 		DeliveryTimeMode:           deliveryTimeMode,
@@ -3285,7 +3314,7 @@ func (s *Store) ClientOrders(ctx context.Context, sess core.Session, filter Clie
 			COALESCE(u.photo_url, ''),
 			o.fulfillment_type, o.fulfillment_status, o.payment_method, o.payment_status,
 			o.subtotal_minor, o.delivery_fee_minor, o.total_minor, o.currency,
-			o.locale, o.version, o.created_at, o.pickup_at, o.pickup_location_code, o.delivery_time_mode, o.delivery_requested_at,
+			o.locale, o.version, o.created_at, o.pickup_at, o.pickup_location_code, o.menu_location_code, o.delivery_time_mode, o.delivery_requested_at,
 			o.delivery_target_at, o.delivery_queue_delay_minutes,
 			CASE WHEN o.fulfillment_type='delivery' AND o.fulfillment_status='NEW' AND o.delivery_time_mode='ASAP' THEN (
 				SELECT COUNT(*)::int + 1 FROM orders q
@@ -3325,7 +3354,7 @@ func (s *Store) ClientBootstrapOrders(ctx context.Context, sess core.Session) ([
 			COALESCE(u.photo_url, ''),
 			o.fulfillment_type, o.fulfillment_status, o.payment_method, o.payment_status,
 			o.subtotal_minor, o.delivery_fee_minor, o.total_minor, o.currency,
-			o.locale, o.version, o.created_at, o.pickup_at, o.pickup_location_code, o.delivery_time_mode, o.delivery_requested_at,
+			o.locale, o.version, o.created_at, o.pickup_at, o.pickup_location_code, o.menu_location_code, o.delivery_time_mode, o.delivery_requested_at,
 			o.delivery_target_at, o.delivery_queue_delay_minutes,
 			CASE WHEN o.fulfillment_type='delivery' AND o.fulfillment_status='NEW' AND o.delivery_time_mode='ASAP' THEN (
 				SELECT COUNT(*)::int + 1 FROM orders q
@@ -5110,11 +5139,11 @@ func (s *Store) OrderByID(ctx context.Context, orderID uuid.UUID, includePII boo
 	var pickupAt, pickupOriginalAt, pickupCookAtValue, deliveryRequestedAt, deliveryTargetAt, estimatedReadyAt, estimatedReadyUpdatedAt sql.NullTime
 	var estimatedReadyBy uuid.NullUUID
 	if err := s.pool.QueryRow(ctx, `
-		SELECT pickup_at, pickup_original_at, pickup_cook_at, pickup_location_code, pickup_address_snapshot, pickup_instructions_snapshot,
+		SELECT pickup_at, pickup_original_at, pickup_cook_at, pickup_location_code, menu_location_code, pickup_address_snapshot, pickup_instructions_snapshot,
 			delivery_time_mode, delivery_requested_at, delivery_target_at, delivery_queue_delay_minutes,
 			estimated_ready_at, estimated_ready_updated_at, estimated_ready_by
 		FROM orders WHERE id=$1
-	`, orderID).Scan(&pickupAt, &pickupOriginalAt, &pickupCookAtValue, &order.PickupLocationCode, &order.PickupAddress, &order.PickupInstructions,
+	`, orderID).Scan(&pickupAt, &pickupOriginalAt, &pickupCookAtValue, &order.PickupLocationCode, &order.MenuLocationCode, &order.PickupAddress, &order.PickupInstructions,
 		&order.DeliveryTimeMode, &deliveryRequestedAt, &deliveryTargetAt, &order.DeliveryQueueDelayMinutes,
 		&estimatedReadyAt, &estimatedReadyUpdatedAt, &estimatedReadyBy); err != nil {
 		return core.Order{}, err
@@ -5348,7 +5377,7 @@ func scanOrderSummaries(rows pgx.Rows) ([]core.OrderSummary, error) {
 			&summary.FulfillmentType, &summary.FulfillmentStatus, &summary.PaymentMethod, &summary.PaymentStatus,
 			&summary.SubtotalMinor, &summary.DeliveryFeeMinor, &summary.TotalMinor, &summary.Currency,
 			&summary.Locale, &summary.Version, &summary.CreatedAt,
-			&pickup, &summary.PickupLocationCode, &summary.DeliveryTimeMode, &deliveryRequested, &deliveryTarget,
+			&pickup, &summary.PickupLocationCode, &summary.MenuLocationCode, &summary.DeliveryTimeMode, &deliveryRequested, &deliveryTarget,
 			&summary.DeliveryQueueDelayMinutes, &summary.KitchenQueuePosition, &estimatedReady, &ready, &delivered, &cancelled,
 			&locationVerified, &locationDistance,
 		); err != nil {
@@ -5473,7 +5502,7 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 	}
 	pickupRows, err := s.pool.Query(ctx, `
 		SELECT o.id, o.pickup_at, o.pickup_original_at, o.pickup_cook_at, o.kitchen_started_at, o.courier_started_at,
-			pickup_location_code, pickup_address_snapshot, pickup_instructions_snapshot, delivery_time_mode, delivery_requested_at,
+			pickup_location_code, menu_location_code, pickup_address_snapshot, pickup_instructions_snapshot, delivery_time_mode, delivery_requested_at,
 			delivery_target_at, delivery_queue_delay_minutes,
 			CASE WHEN o.fulfillment_type='delivery' AND o.fulfillment_status='NEW' AND o.delivery_time_mode='ASAP' THEN (
 				SELECT COUNT(*)::int + 1 FROM orders q
@@ -5490,11 +5519,11 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 		var id uuid.UUID
 		var pickupAt, pickupOriginalAt, pickupCookAtValue, kitchenStartedAt, courierStartedAt, deliveryRequestedAt, deliveryTargetAt, estimatedReadyAt, estimatedReadyUpdatedAt sql.NullTime
 		var estimatedReadyBy uuid.NullUUID
-		var locationCode, address, instructions string
+		var locationCode, menuLocation, address, instructions string
 		var deliveryMode string
 		var queueDelay int
 		var queuePosition int
-		if err := pickupRows.Scan(&id, &pickupAt, &pickupOriginalAt, &pickupCookAtValue, &kitchenStartedAt, &courierStartedAt, &locationCode, &address, &instructions,
+		if err := pickupRows.Scan(&id, &pickupAt, &pickupOriginalAt, &pickupCookAtValue, &kitchenStartedAt, &courierStartedAt, &locationCode, &menuLocation, &address, &instructions,
 			&deliveryMode, &deliveryRequestedAt, &deliveryTargetAt, &queueDelay, &queuePosition, &estimatedReadyAt, &estimatedReadyUpdatedAt, &estimatedReadyBy); err != nil {
 			pickupRows.Close()
 			return nil, err
@@ -5516,6 +5545,7 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 			order.CourierStartedAt = &courierStartedAt.Time
 		}
 		order.PickupLocationCode = locationCode
+		order.MenuLocationCode = menuLocation
 		order.PickupAddress = address
 		order.PickupInstructions = instructions
 		order.DeliveryTimeMode = deliveryMode
@@ -5672,12 +5702,12 @@ func (s *Store) adminCategoryByID(ctx context.Context, id uuid.UUID) (core.Admin
 	var cat core.AdminCategory
 	err := s.pool.QueryRow(ctx, `
 		SELECT c.id, c.title_ru, c.title_sr, c.title_en, c.sort_order, c.visible, c.archived,
-			COUNT(mi.id)::int AS item_count, c.version, c.created_at, c.updated_at
+			COUNT(mi.id)::int AS item_count, c.version, c.created_at, c.updated_at, c.location_code
 		FROM categories c
 		LEFT JOIN menu_items mi ON mi.category_id=c.id AND mi.archived=false
 		WHERE c.id=$1
 		GROUP BY c.id
-	`, id).Scan(&cat.ID, &cat.TitleRU, &cat.TitleSR, &cat.TitleEN, &cat.SortOrder, &cat.Visible, &cat.Archived, &cat.ItemCount, &cat.Version, &cat.CreatedAt, &cat.UpdatedAt)
+	`, id).Scan(&cat.ID, &cat.TitleRU, &cat.TitleSR, &cat.TitleEN, &cat.SortOrder, &cat.Visible, &cat.Archived, &cat.ItemCount, &cat.Version, &cat.CreatedAt, &cat.UpdatedAt, &cat.LocationCode)
 	return cat, err
 }
 

@@ -82,6 +82,10 @@ func (s *Store) ReservationLocations(ctx context.Context, sess core.Session) ([]
 	if sess.ActiveRole != core.RoleClient && sess.ActiveRole != core.RoleAdmin {
 		return nil, core.ErrForbidden
 	}
+	return s.Locations(ctx)
+}
+
+func (s *Store) Locations(ctx context.Context) ([]core.ReservationLocation, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+reservationLocationColumns+`
 		FROM reservation_locations ORDER BY CASE code WHEN 'telep' THEN 0 ELSE 1 END, code`)
 	if err != nil {

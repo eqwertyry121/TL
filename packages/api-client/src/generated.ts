@@ -109,6 +109,14 @@ export interface VerifiedContact {
 
 export type ReservationStatus = "CONFIRMED" | "CANCELLED";
 
+export type MenuLocationCode = "telep" | "podbara";
+
+export interface RestaurantLocation {
+  code: "telep" | "podbara";
+  name: string;
+  address: string;
+}
+
 export interface ReservationLocation {
   code: string;
   name: string;
@@ -204,6 +212,7 @@ export interface ReservationAvailability {
 }
 
 export interface AdminCategory {
+  location_code?: MenuLocationCode;
   id: string;
   title_ru: string;
   title_sr: string;
@@ -258,6 +267,7 @@ export interface OrderItem {
 }
 
 export interface OrderSummary {
+  menu_location_code?: MenuLocationCode;
   id: string;
   public_number: number;
   client_username?: string;

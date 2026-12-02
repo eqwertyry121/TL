@@ -47,7 +47,10 @@ test("client sensitive checkout state stays out of localStorage", () => {
 
   assert.match(source, /sessionStorage\.setItem\(CHECKOUT_KEY/);
   assert.match(source, /sessionStorage\.setItem\(CHECKOUT_PROGRESS_KEY/);
-  assert.match(source, /sessionStorage\.setItem\(IDEMPOTENCY_KEY/);
+  const orderKey = source.slice(source.indexOf("export function pendingIdempotencyKey"), source.indexOf("export function resetPendingIdempotencyKey"));
+  assert.match(orderKey, /storageKey = locationStorageKey\(IDEMPOTENCY_KEY, location\)/);
+  assert.match(orderKey, /sessionStorage\.setItem\(storageKey, key\)/);
+  assert.doesNotMatch(orderKey, /localStorage/);
   assert.doesNotMatch(source, /localStorage\.setItem\(CHECKOUT_KEY/);
   assert.doesNotMatch(source, /localStorage\.setItem\(CHECKOUT_PROGRESS_KEY/);
   assert.doesNotMatch(source, /localStorage\.setItem\(IDEMPOTENCY_KEY/);

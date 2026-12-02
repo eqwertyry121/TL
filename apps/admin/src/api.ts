@@ -87,6 +87,7 @@ export interface AdminBootstrapResponse {
 }
 
 export interface CategoryInput {
+  location_code?: AdminCategory["location_code"];
   title_ru: string;
   title_sr: string;
   title_en: string;
@@ -1683,6 +1684,7 @@ function mutateOrder(id: string, reason: string, mutate: (order: Order) => Order
 function categoryFromInput(input: CategoryInput, id: string): AdminCategory {
   return {
     id,
+    location_code: input.location_code || "telep",
     title_ru: input.title_ru.trim(),
     title_sr: input.title_sr.trim(),
     title_en: input.title_en.trim(),

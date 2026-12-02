@@ -1,4 +1,4 @@
-import type { Category, DeliverySlots, DeliveryTimeMode, FulfillmentType, MenuItem, Order, OrderSummary, OrderSummaryPage, PaymentMethod, Reservation, ReservationAvailability, ReservationLocation, Runtime } from "@tk-delivery/api-client/generated";
+import type { Category, DeliverySlots, DeliveryTimeMode, FulfillmentType, MenuItem, Order, OrderSummary, OrderSummaryPage, PaymentMethod, Reservation, ReservationAvailability, ReservationLocation, RestaurantLocation, Runtime } from "@tk-delivery/api-client/generated";
 
 export type Locale = "ru" | "sr" | "en";
 export type Route =
@@ -108,6 +108,7 @@ export interface PickupSlots {
 
 export interface Api {
   mode: "real" | "demo";
+  locations(signal?: AbortSignal): Promise<{ locations: RestaurantLocation[] }>;
   bootstrap(locale: Locale): Promise<ClientBootstrapData>;
   authenticate(locale: Locale): Promise<Session>;
   runtime(signal?: AbortSignal): Promise<Runtime>;

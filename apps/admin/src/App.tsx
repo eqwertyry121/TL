@@ -1,4 +1,4 @@
-import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
+import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, MenuLocationCode, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
 import { reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
@@ -936,6 +936,20 @@ type MenuMode = "items" | "categories";
 const comboCategoryID = "66666666-6666-6666-6666-666666666001";
 
 function MenuTab({ menu, onAction }: { menu: AdminMenuResponse; onAction: AdminActionRunner }) {
+	const [location, setLocation] = useState<MenuLocationCode>("telep");
+	const categories = menu.categories.filter((entry) => (entry.location_code || "telep") === location);
+	const categoryIDs = new Set(categories.map((entry) => entry.id));
+	const locationMenu = { categories, items: menu.items.filter((entry) => categoryIDs.has(entry.category_id)) };
+	return <section className="stack">
+		<div className="panel segmented" aria-label="Меню по точкам">
+			<button type="button" className={location === "telep" ? "active" : ""} aria-pressed={location === "telep"} onClick={() => setLocation("telep")}>Меню Телеп</button>
+			<button type="button" className={location === "podbara" ? "active" : ""} aria-pressed={location === "podbara"} onClick={() => setLocation("podbara")}>Меню Подбара</button>
+		</div>
+		<MenuCatalog key={location} menu={locationMenu} location={location} onAction={onAction} />
+	</section>;
+}
+
+function MenuCatalog({ menu, location, onAction }: { menu: AdminMenuResponse; location: MenuLocationCode; onAction: AdminActionRunner }) {
   const [mode, setMode] = useState<MenuMode>("items");
   const [cat, setCat] = useState<AdminCategory | null>(null);
   const [item, setItem] = useState<AdminMenuItem | null>(null);
@@ -991,7 +1005,7 @@ function MenuTab({ menu, onAction }: { menu: AdminMenuResponse; onAction: AdminA
           <button
             className="primary"
             disabled={mode === "items" && !activeCategories.length}
-            onClick={() => mode === "items" ? openItem(emptyItem(newItemCategory?.id || "")) : openCategory(emptyCategory())}
+            onClick={() => mode === "items" ? openItem(emptyItem(newItemCategory?.id || "")) : openCategory(emptyCategory(location))}
           >
             + Добавить
           </button>
@@ -1000,6 +1014,10 @@ function MenuTab({ menu, onAction }: { menu: AdminMenuResponse; onAction: AdminA
           </button>
         </div>
       </div>
+	  {!activeCategories.length && !cat && <div className="panel">
+		<strong>В этом меню пока нет категорий</strong>
+		<button type="button" onClick={() => openCategory(emptyCategory(location))}>Добавить категорию</button>
+	  </div>}
 
       {mode === "items" && (
         <>
@@ -2277,9 +2295,9 @@ function updateAdminHash(tab: AdminTab): void {
   }
 }
 
-function emptyCategory(): AdminCategory {
+function emptyCategory(location: MenuLocationCode): AdminCategory {
   const now = new Date().toISOString();
-  return { id: "", title_ru: "", title_sr: "", title_en: "", sort_order: 100, visible: true, archived: false, item_count: 0, version: 1, created_at: now, updated_at: now };
+  return { id: "", location_code: location, title_ru: "", title_sr: "", title_en: "", sort_order: 100, visible: true, archived: false, item_count: 0, version: 1, created_at: now, updated_at: now };
 }
 
 function emptyItem(categoryID: string): AdminMenuItem {
@@ -2316,6 +2334,7 @@ function emptyItem(categoryID: string): AdminMenuItem {
 function categoryInputFromForm(form: AdminCategory): CategoryInput {
   const titleRU = form.title_ru.trim();
   return {
+	location_code: form.location_code,
     title_ru: titleRU,
     title_sr: form.title_sr.trim() || titleRU,
     title_en: form.title_en.trim() || titleRU,
