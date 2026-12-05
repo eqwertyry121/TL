@@ -88,10 +88,16 @@ export function LocationEntry({ onSelect }: { onSelect(location: RestaurantLocat
               <strong>{reservationLocationName(location.code, locale, location.name)}</strong>
               <span>{location.address}</span>
             </button>
-            <a href={locationMapURL(location.address)} target="_blank" rel="noreferrer">{copy.map}</a>
           </article>
         ))}
       </div>
+      {locations.length > 0 && <nav className="location-map-links" aria-label="Google Maps">
+        {locations.map((location) => (
+          <a key={location.code} href={locationMapURL(location.address)} target="_blank" rel="noreferrer">
+            {reservationLocationName(location.code, locale, location.name)} · {copy.map}
+          </a>
+        ))}
+      </nav>}
     </main>
   );
 }
