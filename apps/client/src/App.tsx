@@ -13,7 +13,7 @@ import { clientCopy, localizedWeightText } from "./client-copy";
 import { orderStatusText } from "./fixtures";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
-import { LocationEntry, locationCopy, locationMapURL } from "./LocationEntry";
+import { LocationEntry, locationCopy, locationMapURL, useLocationDirectory } from "./LocationEntry";
 import { termsVersion } from "./legal-version";
 import { money } from "./money";
 import { currentRoute, navigate, replaceRoute, routeFromStartParam, routeToHash } from "./route";
@@ -74,8 +74,12 @@ function isPublicInformationRoute(route: Route): boolean {
 
 export function App() {
   const [entryRoute, setEntryRoute] = useState<Route>(initialClientRoute);
-  const [location, setLocation] = useState<RestaurantLocation | null>(null);
+  const [locationCode, setLocation] = useState<RestaurantLocation["code"] | null>(null);
   const [publicLocale, setPublicLocale] = useState(() => loadLocale(initialLocale()));
+  const portal = isPortalPath() && !rawInitData();
+  const publicRoute = isPublicInformationRoute(entryRoute);
+  const locations = useLocationDirectory(Boolean(locationCode) || (!portal && !publicRoute));
+  const location = locations.find(({ code }) => code === locationCode);
 
   useEffect(() => {
     const onHash = () => setEntryRoute(currentRoute());
@@ -83,7 +87,7 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  if (isPortalPath() && !rawInitData() && !isPublicInformationRoute(entryRoute)) {
+  if (portal && !publicRoute) {
     return <PortalLanding locale={loadLocale(initialLocale())} />;
   }
   if (isPublicInformationRoute(entryRoute) && !location) {
@@ -91,7 +95,7 @@ export function App() {
       <PublicInformation route={entryRoute} locale={publicLocale} support="@Tako_Lako_N" />
     </Shell>;
   }
-  if (!location) return <LocationEntry onSelect={setLocation} />;
+  if (!location) return <LocationEntry locations={locations} onSelect={setLocation} />;
   return <ClientMiniApp key={location.code} location={location} onChangeLocation={() => setLocation(null)} />;
 }
 

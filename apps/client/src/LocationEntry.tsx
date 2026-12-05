@@ -9,49 +9,54 @@ import type { Locale } from "./types";
 
 const directoryApi = createApi();
 
+const initialLocations: RestaurantLocation[] = [
+  { code: "telep", name: "Telep", address: "Koste Abraševića 49" },
+  { code: "podbara", name: "Podbara", address: "Temerinska 44" },
+];
+
+export function useLocationDirectory(enabled: boolean) {
+  const [locations, setLocations] = useState(initialLocations);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    directoryApi.locations(controller.signal).then((directory) => {
+      if (!controller.signal.aborted) setLocations(directory.locations);
+    }).catch(() => {
+      // The default menu choices remain available during a directory outage.
+    });
+    return () => controller.abort();
+  }, [enabled]);
+  return locations;
+}
+
 export function locationCopy(locale: Locale) {
   return {
     ru: {
       title: "Выберите точку",
-      intro: "У каждого ресторана своё меню",
+      intro: "Два адреса, два меню",
       mapTitle: "Как добраться",
-      map: "На Google Maps",
       change: "Сменить точку",
       pickupOnly: "На Подбаре пока только самовывоз",
       orderLocation: "Чтобы добавить блюда, выберите точку заказа",
       empty: "Меню этой точки пока не опубликовано",
-      loading: "Загружаем адреса…",
-      retry: "Повторить загрузку",
-      error: "Не удалось загрузить адреса",
-      overview: "Телеп и Подбара на карте Нови-Сада",
     },
     sr: {
       title: "Izaberite lokaciju",
-      intro: "Svaki restoran ima svoj meni",
+      intro: "Dve adrese, dva menija",
       mapTitle: "Kako da stignete",
-      map: "Otvori Google Maps",
       change: "Promeni lokaciju",
       pickupOnly: "Na Podbari je trenutno dostupno samo lično preuzimanje",
       orderLocation: "Da biste dodali jela, izaberite lokaciju porudžbine",
       empty: "Meni ove lokacije još nije objavljen",
-      loading: "Učitavamo adrese…",
-      retry: "Pokušaj ponovo",
-      error: "Nismo uspeli da učitamo adrese",
-      overview: "Telep i Podbara na mapi Novog Sada",
     },
     en: {
       title: "Choose a location",
-      intro: "Each restaurant has its own menu",
+      intro: "Two addresses, two menus",
       mapTitle: "Getting here",
-      map: "Open Google Maps",
       change: "Change location",
       pickupOnly: "Podbara currently offers pickup only",
       orderLocation: "To add dishes, choose the order’s location",
       empty: "This location’s menu has not been published yet",
-      loading: "Loading addresses…",
-      retry: "Try again",
-      error: "Could not load addresses",
-      overview: "Telep and Podbara on a map of Novi Sad",
     },
   }[locale];
 }
@@ -60,59 +65,48 @@ export function locationMapURL(address: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${address}, Novi Sad`)}`;
 }
 
-export function LocationEntry({ onSelect }: { onSelect(location: RestaurantLocation): void }) {
+export function LocationEntry({ locations, onSelect }: {
+  locations: RestaurantLocation[];
+  onSelect(code: RestaurantLocation["code"]): void;
+}) {
   const [locale] = useState(() => loadLocale(initialLocale()));
-  const [locations, setLocations] = useState<RestaurantLocation[]>([]);
-  const [retry, setRetry] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [mapRequested, setMapRequested] = useState(false);
   const copy = locationCopy(locale);
-  const showMap = !locations.length || (
-    locations.some((location) => location.code === "telep" && location.address === "Koste Abraševića 49") &&
-    locations.some((location) => location.code === "podbara" && location.address === "Temerinska 44")
-  );
-
-  useEffect(() => {
-    const aborter = new AbortController();
-    directoryApi.locations(aborter.signal).then(({ locations }) => {
-      if (!aborter.signal.aborted) setLocations(locations.filter(({ code }) => code === "telep" || code === "podbara"));
-    }).catch(() => { if (!aborter.signal.aborted) setFailed(true); });
-    return () => aborter.abort();
-  }, [retry]);
+  const showMap = mapRequested && initialLocations.every(({ code, address }) =>
+    locations.some((location) => location.code === code && location.address === address));
 
   return (
-    <main className="location-entry" aria-labelledby="location-entry-title">
-      <header className="location-entry-header">
-        <p>Tako Lako <span>· Novi Sad</span></p>
-        <h1 id="location-entry-title">{copy.title}</h1>
+    <main className="location-entry">
+      <header>
+        <p className="location-entry-brand">Tako Lako <span>Novi Sad</span></p>
+        <h1>{copy.title}</h1>
         <p>{copy.intro}</p>
       </header>
-      {failed ? <p role="alert">{copy.error} <button type="button" onClick={() => { setFailed(false); setRetry(retry + 1); }}>{copy.retry}</button></p> : !locations.length && <p role="status">{copy.loading}</p>}
-      <div className="location-entry-options">
+      {locations.length === 0 ? <p role="status">{copy.empty}</p> : <div className="location-entry-options">
         {locations.map((location) => (
-          <button className="location-entry-card" type="button" key={location.code} onClick={() => onSelect(location)}>
-            <span className="location-entry-pin"><Icon name="location" size={21} /></span>
-            <span className="location-entry-address">
+          <button className="location-entry-card" type="button" key={location.code} onClick={() => onSelect(location.code)}>
+            <span>
               <strong>{reservationLocationName(location.code, locale, location.name)}</strong>
               <span>{location.address}</span>
             </span>
             <Icon name="chevron-right" size={19} />
           </button>
         ))}
-      </div>
-      {locations.length > 0 && <section className="location-guide" aria-labelledby="location-map-title">
-        <h2 id="location-map-title">{copy.mapTitle}</h2>
-        {showMap && <figure className="location-overview">
-          <img src={`${import.meta.env.BASE_URL}location-map.webp`} width="800" height="560" alt={copy.overview} />
-          <figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></figcaption>
-        </figure>}
+      </div>}
+      {locations.length > 0 && <details className="location-guide" onToggle={() => setMapRequested(true)}>
+        <summary><Icon name="location" size={19} />{copy.mapTitle}<Icon name="chevron-down" size={17} /></summary>
         <nav className="location-map-links" aria-label="Google Maps">
           {locations.map((location) => (
             <a key={location.code} href={locationMapURL(location.address)} target="_blank" rel="noreferrer">
-              {reservationLocationName(location.code, locale, location.name)} · {copy.map}
+              {reservationLocationName(location.code, locale, location.name)} · Google Maps
             </a>
           ))}
         </nav>
-      </section>}
+        {showMap && <figure className="location-overview">
+          <img src={`${import.meta.env.BASE_URL}location-map.webp`} width="800" height="560" alt="Telep · Podbara, Novi Sad" />
+          <figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></figcaption>
+        </figure>}
+      </details>}
     </main>
   );
 }
