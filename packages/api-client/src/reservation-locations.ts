@@ -3,6 +3,10 @@ import type { ReservationLocation } from "./generated";
 const demoKey = "tk-demo-reservation-locations-v1";
 const demoPickupKey = "tk-demo-pickup-locations-v1";
 
+export function isComboCategory(id: string): boolean {
+  return id === "66666666-6666-6666-6666-666666666001" || id === "66666666-6666-6666-6666-666666666002";
+}
+
 export function reservationLocationName(code: string, locale: string, name?: string): string {
   if (code === "telep" && (!name || name === "Telep")) return locale === "ru" ? "Телеп" : "Telep";
   if (code === "podbara" && (!name || name === "Podbara")) return locale === "ru" ? "Подбара" : "Podbara";
