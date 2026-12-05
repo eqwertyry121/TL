@@ -3551,7 +3551,6 @@ body {
 .location-entry-brand { padding-bottom:.85rem; border-bottom:1px solid var(--line); color:var(--accent); font-weight:900; }
 .location-entry-brand span { margin-left:.5rem; color:var(--muted); font-size:.75rem; font-weight:normal; }
 .location-entry h1 { margin:1.35rem 0 .45rem; font-size:clamp(2.2rem,9.5vw,3.4rem); line-height:1; letter-spacing:-.045em; }
-.location-entry header p:last-child { color:var(--muted); font-size:.94rem; }
 .location-entry-options { margin-top:1.4rem; border:1px solid var(--color-border); border-radius:1.15rem; background:var(--surface-solid); }
 .location-entry-card { display:flex; width:100%; align-items:center; justify-content:space-between; gap:.7rem; min-height:5.25rem; padding:.95rem 1rem; background:transparent; color:var(--accent); text-align:left; }
 .location-entry-card + button { border-top:1px solid var(--line); }

@@ -34,7 +34,6 @@ export function locationCopy(locale: Locale) {
   return {
     ru: {
       title: "Выберите точку",
-      intro: "Два адреса, два меню",
       change: "Сменить точку",
       pickupOnly: "На Подбаре пока только самовывоз",
       orderLocation: "Чтобы добавить блюда, выберите точку заказа",
@@ -42,7 +41,6 @@ export function locationCopy(locale: Locale) {
     },
     sr: {
       title: "Izaberite lokaciju",
-      intro: "Dve adrese, dva menija",
       change: "Promeni lokaciju",
       pickupOnly: "Na Podbari je trenutno dostupno samo lično preuzimanje",
       orderLocation: "Da biste dodali jela, izaberite lokaciju porudžbine",
@@ -50,7 +48,6 @@ export function locationCopy(locale: Locale) {
     },
     en: {
       title: "Choose a location",
-      intro: "Two addresses, two menus",
       change: "Change location",
       pickupOnly: "Podbara currently offers pickup only",
       orderLocation: "To add dishes, choose the order’s location",
@@ -77,7 +74,6 @@ export function LocationEntry({ locations, onSelect }: {
       <header>
         <p className="location-entry-brand">Tako Lako <span>Novi Sad</span></p>
         <h1>{copy.title}</h1>
-        <p>{copy.intro}</p>
       </header>
       {locations.length === 0 ? <p role="status">{copy.empty}</p> : <div className="location-entry-options">
         {locations.map((location) => (
