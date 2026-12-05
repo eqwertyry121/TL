@@ -2,6 +2,7 @@ import type { RestaurantLocation } from "@tk-delivery/api-client/generated";
 import { reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { useEffect, useState } from "react";
 import { createApi } from "./api";
+import { Icon } from "./Icon";
 import { loadLocale } from "./storage";
 import { initialLocale } from "./telegram";
 import type { Locale } from "./types";
@@ -12,6 +13,8 @@ export function locationCopy(locale: Locale) {
   return {
     ru: {
       title: "Выберите точку",
+      intro: "У каждого ресторана своё меню",
+      mapTitle: "Как добраться",
       map: "На Google Maps",
       change: "Сменить точку",
       pickupOnly: "На Подбаре пока только самовывоз",
@@ -24,6 +27,8 @@ export function locationCopy(locale: Locale) {
     },
     sr: {
       title: "Izaberite lokaciju",
+      intro: "Svaki restoran ima svoj meni",
+      mapTitle: "Kako da stignete",
       map: "Otvori Google Maps",
       change: "Promeni lokaciju",
       pickupOnly: "Na Podbari je trenutno dostupno samo lično preuzimanje",
@@ -36,6 +41,8 @@ export function locationCopy(locale: Locale) {
     },
     en: {
       title: "Choose a location",
+      intro: "Each restaurant has its own menu",
+      mapTitle: "Getting here",
       map: "Open Google Maps",
       change: "Change location",
       pickupOnly: "Podbara currently offers pickup only",
@@ -73,31 +80,39 @@ export function LocationEntry({ onSelect }: { onSelect(location: RestaurantLocat
   }, [retry]);
 
   return (
-    <main className="location-entry">
-      <p className="eyebrow">Tako Lako</p>
-      <h1>{copy.title}</h1>
-      {showMap && <figure className="location-overview">
-        <img src={`${import.meta.env.BASE_URL}location-map.webp`} width="800" height="560" alt={copy.overview} />
-        <figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></figcaption>
-      </figure>}
+    <main className="location-entry" aria-labelledby="location-entry-title">
+      <header className="location-entry-header">
+        <p>Tako Lako <span>· Novi Sad</span></p>
+        <h1 id="location-entry-title">{copy.title}</h1>
+        <p>{copy.intro}</p>
+      </header>
       {failed ? <p role="alert">{copy.error} <button type="button" onClick={() => { setFailed(false); setRetry(retry + 1); }}>{copy.retry}</button></p> : !locations.length && <p role="status">{copy.loading}</p>}
       <div className="location-entry-options">
         {locations.map((location) => (
-          <article className="location-entry-card" key={location.code}>
-            <button type="button" onClick={() => onSelect(location)}>
+          <button className="location-entry-card" type="button" key={location.code} onClick={() => onSelect(location)}>
+            <span className="location-entry-pin"><Icon name="location" size={21} /></span>
+            <span className="location-entry-address">
               <strong>{reservationLocationName(location.code, locale, location.name)}</strong>
               <span>{location.address}</span>
-            </button>
-          </article>
+            </span>
+            <Icon name="chevron-right" size={19} />
+          </button>
         ))}
       </div>
-      {locations.length > 0 && <nav className="location-map-links" aria-label="Google Maps">
-        {locations.map((location) => (
-          <a key={location.code} href={locationMapURL(location.address)} target="_blank" rel="noreferrer">
-            {reservationLocationName(location.code, locale, location.name)} · {copy.map}
-          </a>
-        ))}
-      </nav>}
+      {locations.length > 0 && <section className="location-guide" aria-labelledby="location-map-title">
+        <h2 id="location-map-title">{copy.mapTitle}</h2>
+        {showMap && <figure className="location-overview">
+          <img src={`${import.meta.env.BASE_URL}location-map.webp`} width="800" height="560" alt={copy.overview} />
+          <figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></figcaption>
+        </figure>}
+        <nav className="location-map-links" aria-label="Google Maps">
+          {locations.map((location) => (
+            <a key={location.code} href={locationMapURL(location.address)} target="_blank" rel="noreferrer">
+              {reservationLocationName(location.code, locale, location.name)} · {copy.map}
+            </a>
+          ))}
+        </nav>
+      </section>}
     </main>
   );
 }
