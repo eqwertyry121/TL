@@ -46,6 +46,22 @@ test("public menu cache is isolated per locale and clears the legacy shared key"
   }
 });
 
+test("switching menus keeps the saved cart and menu scoped to their location", () => {
+  const env = installLocalStorage();
+  try {
+    saveCart({ version: 1, lines: { telepDish: { itemId: "telepDish" } } });
+    saveCart({ version: 1, lines: { podbaraDish: { itemId: "podbaraDish" } } }, "podbara");
+    saveCachedPublicData("ru", 11, [{ id: "telep-menu" }]);
+    saveCachedPublicData("ru", 11, [{ id: "podbara-menu" }], "podbara");
+    assert.deepEqual(Object.keys(loadCart("podbara").lines), ["podbaraDish"]);
+    assert.equal(loadCachedPublicData("ru", "podbara")?.categories[0].id, "podbara-menu");
+    clearCart("podbara");
+    assert.deepEqual(loadCart("podbara").lines, {});
+    assert.deepEqual(Object.keys(loadCart("telep").lines), ["telepDish"]);
+    assert.equal(loadCachedPublicData("ru", "telep")?.categories[0].id, "telep-menu");
+  } finally { env.restore(); }
+});
+
 test("public menu cache safely removes corrupt, old-schema and expired entries", () => {
   const env = installLocalStorage();
   try {
@@ -89,6 +105,7 @@ test("client storage helpers survive unavailable browser storage", () => {
       entrance: "",
       comment: "",
       fulfillmentType: "delivery",
+      pickupLocationCode: "",
       pickupAt: "",
       deliveryTimeMode: "ASAP",
       deliveryRequestedAt: "",

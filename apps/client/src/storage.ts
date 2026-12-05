@@ -1,4 +1,4 @@
-import type { Category } from "@tk-delivery/api-client/generated";
+import type { Category, MenuLocationCode } from "@tk-delivery/api-client/generated";
 import type { Calculation, CartLine, CartState, CashLocationChallenge, CheckoutDraft, Locale } from "./types";
 
 const CART_KEY = "tk-client-cart-v1";
@@ -71,14 +71,19 @@ const emptyCheckoutDraft = (): CheckoutDraft => ({
   entrance: "",
   comment: "",
   fulfillmentType: "delivery",
+  pickupLocationCode: "",
   pickupAt: "",
   deliveryTimeMode: "ASAP",
   deliveryRequestedAt: "",
 });
 
-export function loadCart(): CartState {
+function locationStorageKey(key: string, location: MenuLocationCode): string {
+  return location === "telep" ? key : `${key}.${location}`;
+}
+
+export function loadCart(location: MenuLocationCode = "telep"): CartState {
   try {
-    const parsed = JSON.parse(localStorage.getItem(CART_KEY) || "");
+    const parsed = JSON.parse(localStorage.getItem(locationStorageKey(CART_KEY, location)) || "");
     if (parsed?.version === 1 && parsed.lines && typeof parsed.lines === "object") {
       return parsed;
     }
@@ -88,16 +93,16 @@ export function loadCart(): CartState {
   return { version: 1, lines: {} };
 }
 
-export function saveCart(cart: CartState): void {
+export function saveCart(cart: CartState, location: MenuLocationCode = "telep"): void {
   try {
-    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    localStorage.setItem(locationStorageKey(CART_KEY, location), JSON.stringify(cart));
   } catch {
     // Cart persistence is best-effort; current in-memory state stays usable.
   }
 }
 
-export function clearCart(): void {
-  removeLocalStorageItem(CART_KEY);
+export function clearCart(location: MenuLocationCode = "telep"): void {
+  removeLocalStorageItem(locationStorageKey(CART_KEY, location));
 }
 
 export function upsertCartLine(cart: CartState, line: CartLine): CartState {
@@ -224,8 +229,8 @@ export function saveLocale(locale: Locale): void {
   }
 }
 
-export function loadCachedPublicData(locale: Locale): CachedPublicData | null {
-  const key = publicDataKey(locale);
+export function loadCachedPublicData(locale: Locale, location: MenuLocationCode = "telep"): CachedPublicData | null {
+  const key = locationStorageKey(publicDataKey(locale), location);
   try {
     removeLocalStorageItem(LEGACY_PUBLIC_DATA_KEY);
     const parsed = JSON.parse(localStorage.getItem(key) || "") as CachedPublicData;
@@ -246,10 +251,10 @@ export function loadCachedPublicData(locale: Locale): CachedPublicData | null {
   return null;
 }
 
-export function saveCachedPublicData(locale: Locale, menuRevision: number, categories: Category[]): void {
+export function saveCachedPublicData(locale: Locale, menuRevision: number, categories: Category[], location: MenuLocationCode = "telep"): void {
   try {
     removeLocalStorageItem(LEGACY_PUBLIC_DATA_KEY);
-    localStorage.setItem(publicDataKey(locale), JSON.stringify({
+    localStorage.setItem(locationStorageKey(publicDataKey(locale), location), JSON.stringify({
       version: 2,
       locale,
       menu_revision: menuRevision,
@@ -265,13 +270,14 @@ function publicDataKey(locale: Locale): string {
   return `${PUBLIC_DATA_KEY_PREFIX}${locale}`;
 }
 
-export function pendingIdempotencyKey(): string {
+export function pendingIdempotencyKey(location: MenuLocationCode = "telep"): string {
   clearLegacySensitiveLocalStorage();
+  const storageKey = locationStorageKey(IDEMPOTENCY_KEY, location);
   try {
-    let key = sessionStorage.getItem(IDEMPOTENCY_KEY);
+    let key = sessionStorage.getItem(storageKey);
     if (!key) {
       key = crypto.randomUUID();
-      sessionStorage.setItem(IDEMPOTENCY_KEY, key);
+      sessionStorage.setItem(storageKey, key);
     }
     return key;
   } catch {
@@ -279,8 +285,8 @@ export function pendingIdempotencyKey(): string {
   }
 }
 
-export function resetPendingIdempotencyKey(): void {
-  removeSessionStorageItem(IDEMPOTENCY_KEY);
+export function resetPendingIdempotencyKey(location: MenuLocationCode = "telep"): void {
+  removeSessionStorageItem(locationStorageKey(IDEMPOTENCY_KEY, location));
 }
 
 export function pendingAdditionIdempotencyKey(orderId: string, signature: string): string {

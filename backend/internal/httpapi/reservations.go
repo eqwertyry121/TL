@@ -19,6 +19,19 @@ func (s *Server) reservationLocations(w http.ResponseWriter, r *http.Request) {
 	writeConditionalJSON(w, r, http.StatusOK, map[string]any{"locations": locations}, "private, no-cache, no-store")
 }
 
+func (s *Server) locations(w http.ResponseWriter, r *http.Request) {
+	locations, err := s.store.Locations(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	result := make([]map[string]string, 0, len(locations))
+	for _, location := range locations {
+		result = append(result, map[string]string{"code": location.Code, "name": location.Name, "address": location.Address})
+	}
+	writeConditionalJSON(w, r, http.StatusOK, map[string]any{"locations": result}, "public, max-age=0, must-revalidate")
+}
+
 func (s *Server) adminSetReservationLocation(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		IsOpen *bool `json:"is_open"`
@@ -32,6 +45,26 @@ func (s *Server) adminSetReservationLocation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	location, err := s.store.SetReservationLocationOpen(r.Context(), mustSession(r), chi.URLParam(r, "code"), *input.IsOpen)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, location)
+}
+
+func (s *Server) adminSetPickupLocation(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		IsOpen *bool `json:"is_open"`
+	}
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, err)
+		return
+	}
+	if input.IsOpen == nil {
+		writeError(w, core.ErrInvalidInput)
+		return
+	}
+	location, err := s.store.SetPickupLocationOpen(r.Context(), mustSession(r), chi.URLParam(r, "code"), *input.IsOpen)
 	if err != nil {
 		writeError(w, err)
 		return
