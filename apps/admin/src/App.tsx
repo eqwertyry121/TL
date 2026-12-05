@@ -1,5 +1,5 @@
-import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, MenuLocationCode, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
-import { isComboCategory, reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
+import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
+import { reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { startVisiblePolling } from "@tk-delivery/api-client/polling";
@@ -541,14 +541,6 @@ export function App() {
 		setUpdatingLocation("");
 	}
 
-	async function togglePickupLocation(location: ReservationLocation) {
-		if (updatingLocation) return;
-		setUpdatingLocation(location.code);
-		const updated = await run((authToken) => api.setPickupLocation(authToken, location.code, !location.pickup_open), { reload: false, successMessage: location.pickup_open ? "Самовывоз закрыт" : "Самовывоз открыт" });
-		if (updated) setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item));
-		setUpdatingLocation("");
-	}
-
   async function setDeliveryEnabled(enabled: boolean) {
     if (!settings) return;
     await run(
@@ -570,7 +562,7 @@ export function App() {
       ) : <SectionSkeleton title="Главная" />;
     }
     if (tab === "orders") return <OrdersTab orders={orders} page={ordersPage} initialView={ordersInitialView} onLoad={loadOrders} onLoadOrder={loadOrderDetail} onAction={run} />;
-		if (tab === "reservations") return <ReservationsTab reservations={reservations} locations={reservationLocations} updatingLocation={updatingLocation} focusDate={reservationFocusDate} onToggleLocation={toggleReservationLocation} onTogglePickup={togglePickupLocation} onCancel={cancelBooking} onLoadDate={loadReservationsOnDate} onLoadSettings={loadReservationSettings} onAction={run} onLocationUpdated={(updated) => setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item))} />;
+		if (tab === "reservations") return <ReservationsTab reservations={reservations} locations={reservationLocations} updatingLocation={updatingLocation} focusDate={reservationFocusDate} onToggleLocation={toggleReservationLocation} onCancel={cancelBooking} onLoadDate={loadReservationsOnDate} onLoadSettings={loadReservationSettings} onAction={run} onLocationUpdated={(updated) => setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item))} />;
     if (tab === "menu") return <MenuTab menu={menu} onAction={run} />;
     if (tab === "schedule") {
       return schedule.length && dashboard && settings ? (
@@ -933,23 +925,9 @@ function HomeTab({
 }
 
 type MenuMode = "items" | "categories";
-
+const comboCategoryID = "66666666-6666-6666-6666-666666666001";
 
 function MenuTab({ menu, onAction }: { menu: AdminMenuResponse; onAction: AdminActionRunner }) {
-	const [location, setLocation] = useState<MenuLocationCode>("telep");
-	const categories = menu.categories.filter((entry) => (entry.location_code || "telep") === location);
-	const categoryIDs = new Set(categories.map((entry) => entry.id));
-	const locationMenu = { categories, items: menu.items.filter((entry) => categoryIDs.has(entry.category_id)) };
-	return <section className="stack">
-		<div className="panel segmented" aria-label="Меню по точкам">
-			<button type="button" className={location === "telep" ? "active" : ""} aria-pressed={location === "telep"} onClick={() => setLocation("telep")}>Меню Телеп</button>
-			<button type="button" className={location === "podbara" ? "active" : ""} aria-pressed={location === "podbara"} onClick={() => setLocation("podbara")}>Меню Подбара</button>
-		</div>
-		<MenuCatalog key={location} menu={locationMenu} location={location} onAction={onAction} />
-	</section>;
-}
-
-function MenuCatalog({ menu, location, onAction }: { menu: AdminMenuResponse; location: MenuLocationCode; onAction: AdminActionRunner }) {
   const [mode, setMode] = useState<MenuMode>("items");
   const [cat, setCat] = useState<AdminCategory | null>(null);
   const [item, setItem] = useState<AdminMenuItem | null>(null);
@@ -1005,7 +983,7 @@ function MenuCatalog({ menu, location, onAction }: { menu: AdminMenuResponse; lo
           <button
             className="primary"
             disabled={mode === "items" && !activeCategories.length}
-            onClick={() => mode === "items" ? openItem(emptyItem(newItemCategory?.id || "")) : openCategory(emptyCategory(location))}
+            onClick={() => mode === "items" ? openItem(emptyItem(newItemCategory?.id || "")) : openCategory(emptyCategory())}
           >
             + Добавить
           </button>
@@ -1014,10 +992,6 @@ function MenuCatalog({ menu, location, onAction }: { menu: AdminMenuResponse; lo
           </button>
         </div>
       </div>
-	  {!activeCategories.length && !cat && <div className="panel">
-		<strong>В этом меню пока нет категорий</strong>
-		<button type="button" onClick={() => openCategory(emptyCategory(location))}>Добавить категорию</button>
-	  </div>}
 
       {mode === "items" && (
         <>
@@ -1034,7 +1008,7 @@ function MenuCatalog({ menu, location, onAction }: { menu: AdminMenuResponse; lo
               </button>
             ))}
           </div>
-          {isComboCategory(categoryFilter) && (
+          {categoryFilter === comboCategoryID && (
             <div className="panel attention-card">
               <strong>Настройка комбо</strong>
               <p>Каждая позиция здесь показывается клиенту большой карточкой. Состав укажите в названии и описании; цену, фото, порядок и видимость можно менять как у обычного блюда.</p>
@@ -1291,13 +1265,12 @@ function DishForm({
   );
 }
 
-function ReservationsTab({ reservations, locations, updatingLocation, focusDate, onToggleLocation, onTogglePickup, onCancel, onLoadDate, onLoadSettings, onAction, onLocationUpdated }: {
+function ReservationsTab({ reservations, locations, updatingLocation, focusDate, onToggleLocation, onCancel, onLoadDate, onLoadSettings, onAction, onLocationUpdated }: {
   reservations: Reservation[];
   locations: ReservationLocation[];
   updatingLocation: string;
   focusDate: string;
   onToggleLocation(location: ReservationLocation): void;
-  onTogglePickup(location: ReservationLocation): void;
   onCancel(reservation: Reservation): Promise<boolean>;
   onLoadDate(date: string, signal?: AbortSignal): Promise<{ reservations: Reservation[] } | undefined>;
   onLoadSettings(code: string): Promise<ReservationLocationSettings | undefined>;
@@ -1346,15 +1319,6 @@ function ReservationsTab({ reservations, locations, updatingLocation, focusDate,
 						<button type="button" disabled={Boolean(settingsLoading)} onClick={() => void openSettings(location)}>{settingsLoading === location.code ? "Загружаем…" : "Настроить"}</button>
 						<button type="button" className={location.is_open ? "danger-outline" : "secondary"} disabled={Boolean(updatingLocation)} onClick={() => onToggleLocation(location)}>{location.is_open ? "Закрыть" : "Открыть"}</button>
 					</div>
-				</div>
-			))}
-		</section>
-		<section className="panel reservation-location-panel">
-			<div className="section-heading"><h2>Самовывоз по адресам</h2></div>
-			{locations.length === 0 ? <p>Загружаем точки…</p> : locations.map((location) => (
-				<div className="reservation-location-row" key={location.code}>
-					<div className="reservation-location-info"><strong>{reservationLocationName(location.code, "ru", location.name)}</strong><span>{location.address}</span><small>{location.pickup_open ? "Самовывоз открыт" : "Самовывоз закрыт"}</small></div>
-					<div className="reservation-location-actions"><button type="button" className={location.pickup_open ? "danger-outline" : "secondary"} disabled={Boolean(updatingLocation)} onClick={() => onTogglePickup(location)}>{location.pickup_open ? "Закрыть самовывоз" : "Открыть самовывоз"}</button></div>
 				</div>
 			))}
 		</section>
@@ -1741,7 +1705,6 @@ function OrderRow({ order, selected, onSelect }: { order: Order; selected: boole
           <strong>#{order.public_number}</strong>
           <span>{createdText(order.created_at)}</span>
         </span>
-        {order.fulfillment_type === "pickup" && <strong className="pickup-location-badge">{pickupLocationLabel(order)}</strong>}
         <OrderSummaryClientLink order={order} />
         <span className="order-row-items">{fulfillmentText(order)}{order.fulfillment_type === "pickup" && order.pickup_at ? ` ${pickupDateTime(order.pickup_at)}` : ""} · {adminPaymentText(order)}</span>
         <span className="order-row-preview">
@@ -1757,10 +1720,6 @@ function OrderRow({ order, selected, onSelect }: { order: Order; selected: boole
       </span>
     </button>
   );
-}
-
-function pickupLocationLabel(order: Order): string {
-  return order.pickup_location_code === "podbara" ? "САМОВЫВОЗ ПОДБАРА" : "САМОВЫВОЗ ТЕЛЕП";
 }
 
 function OrderDetailPanel({
@@ -1848,7 +1807,6 @@ function OrderDetailPanel({
         </div>
       </div>
 
-      {!deliveryOrder && <div className="pickup-location-banner">{pickupLocationLabel(order)}</div>}
       <div className="detail-money-grid">
         <div><span>Блюда</span><strong>{money(order.subtotal_minor)}</strong></div>
         <div><span>Доставка</span><strong>{order.delivery_fee_minor ? money(order.delivery_fee_minor) : "Бесплатно"}</strong></div>
@@ -2295,9 +2253,9 @@ function updateAdminHash(tab: AdminTab): void {
   }
 }
 
-function emptyCategory(location: MenuLocationCode): AdminCategory {
+function emptyCategory(): AdminCategory {
   const now = new Date().toISOString();
-  return { id: "", location_code: location, title_ru: "", title_sr: "", title_en: "", sort_order: 100, visible: true, archived: false, item_count: 0, version: 1, created_at: now, updated_at: now };
+  return { id: "", title_ru: "", title_sr: "", title_en: "", sort_order: 100, visible: true, archived: false, item_count: 0, version: 1, created_at: now, updated_at: now };
 }
 
 function emptyItem(categoryID: string): AdminMenuItem {
@@ -2334,7 +2292,6 @@ function emptyItem(categoryID: string): AdminMenuItem {
 function categoryInputFromForm(form: AdminCategory): CategoryInput {
   const titleRU = form.title_ru.trim();
   return {
-	location_code: form.location_code,
     title_ru: titleRU,
     title_sr: form.title_sr.trim() || titleRU,
     title_en: form.title_en.trim() || titleRU,

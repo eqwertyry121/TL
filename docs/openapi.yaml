@@ -51,15 +51,9 @@ paths:
           schema:
             type: string
             enum: [ru, sr, en]
-        - name: location
-          in: query
-          schema:
-            type: string
-            enum: [telep, podbara]
-            default: telep
       responses:
         "200":
-          description: Visible non-archived menu of the selected location with prices and photo variants. The weak ETag includes the location and menu revision.
+          description: Visible non-archived menu with server-calculated discount prices, additive menu_revision and photo_variants. Uses weak ETag W/"menu-<locale>-<menu_revision>".
           headers:
             ETag:
               schema:
@@ -69,21 +63,6 @@ paths:
                 type: string
         "304":
           description: Visible menu did not change for the supplied If-None-Match validator.
-  /locations:
-    get:
-      security: []
-      responses:
-        "200":
-          description: Public names, codes and addresses of the two restaurants.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  locations:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/RestaurantLocation"
   /bootstrap/public:
     get:
       security: []
@@ -93,12 +72,6 @@ paths:
           schema:
             type: string
             enum: [ru, sr, en]
-        - name: location
-          in: query
-          schema:
-            type: string
-            enum: [telep, podbara]
-            default: telep
       responses:
         "200":
           description: Runtime and visible menu for fast public startup, with runtime_revision, menu_revision and weak ETag.
@@ -114,20 +87,6 @@ paths:
   /bootstrap/client:
     post:
       security: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                locale:
-                  type: string
-                init_data:
-                  type: string
-                location_code:
-                  type: string
-                  enum: [telep, podbara]
-                  default: telep
       responses:
         "200":
           description: Runtime, visible menu, runtime_revision, menu_revision and optional client session, verified contact and at most one active/latest order summary from Telegram initData. Full history is loaded by /orders. Response is not cacheable.
@@ -344,10 +303,6 @@ paths:
               type: object
               required: [items, fulfillment_type]
               properties:
-                menu_location_code:
-                  type: string
-                  enum: [telep, podbara]
-                  default: telep
                 fulfillment_type:
                   type: string
                   enum: [delivery, pickup]
@@ -407,15 +362,6 @@ paths:
                   type: string
                   format: date-time
                   description: Required for pickup and forbidden for delivery. Must be one of the currently available slots.
-                pickup_location_code:
-                  type: string
-                  enum: [telep, podbara]
-                  description: For pickup, the location must match menu_location_code. Forbidden for delivery.
-                menu_location_code:
-                  type: string
-                  enum: [telep, podbara]
-                  default: telep
-                  description: Must match the location used for the calculation token.
                 delivery_time_mode:
                   type: string
                   enum: [ASAP, SCHEDULED]
@@ -805,27 +751,6 @@ paths:
       responses:
         "200":
           description: Reservation intake for one location changed; existing reservations are retained.
-  /admin/pickup-locations/{code}:
-    put:
-      parameters:
-        - name: code
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [is_open]
-              properties:
-                is_open:
-                  type: boolean
-      responses:
-        "200":
-          description: Pickup availability changed for one location; existing orders are retained.
   /admin/reservation-locations/{code}/settings:
     get:
       parameters:
@@ -1310,20 +1235,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DailyAudienceRow"
-    RestaurantLocation:
-      type: object
-      required: [code, name, address]
-      properties:
-        code:
-          type: string
-          enum: [telep, podbara]
-        name:
-          type: string
-        address:
-          type: string
     ReservationLocation:
       type: object
-      required: [code, name, address, max_guests, booking_mode, is_open, pickup_open, seat_capacity, slot_step_minutes, duration_minutes, advance_days, version]
+      required: [code, name, address, max_guests, booking_mode, is_open, seat_capacity, slot_step_minutes, duration_minutes, advance_days, version]
       properties:
         code:
           type: string
@@ -1337,8 +1251,6 @@ components:
           type: string
           enum: [tables, seats]
         is_open:
-          type: boolean
-        pickup_open:
           type: boolean
         seat_capacity:
           type: integer

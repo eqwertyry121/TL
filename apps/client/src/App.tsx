@@ -1,8 +1,8 @@
-import type { FulfillmentType, MenuItem, Order, OrderSummary, OrderSummaryPage, PaymentMethod, Reservation, ReservationAvailability, ReservationLocation, RestaurantLocation, Role, Runtime } from "@tk-delivery/api-client/generated";
+import type { FulfillmentType, MenuItem, Order, OrderSummary, OrderSummaryPage, PaymentMethod, Reservation, ReservationAvailability, ReservationLocation, Role, Runtime } from "@tk-delivery/api-client/generated";
 import { createSingleFlightAuthRetry, isAuthErrorLike } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { startVisiblePolling } from "@tk-delivery/api-client/polling";
-import { isComboCategory, reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
+import { reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -13,7 +13,6 @@ import { clientCopy, localizedWeightText } from "./client-copy";
 import { orderStatusText } from "./fixtures";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
-import { LocationEntry, locationCopy, locationMapURL } from "./LocationEntry";
 import { termsVersion } from "./legal-version";
 import { money } from "./money";
 import { currentRoute, navigate, replaceRoute, routeFromStartParam, routeToHash } from "./route";
@@ -51,10 +50,11 @@ import {
 import type { Api, AppData, Calculation, CashLocationChallenge, CartLine, CartState, CheckoutDraft, Locale, PickupSlots, Route, Session, VerifiedContact } from "./types";
 import type { DeliverySlots } from "@tk-delivery/api-client/generated";
 
+const api = createApi();
 const clientBotMiniAppURL = "https://t.me/TakoLako_main_bot?startapp";
 const devSandbox = import.meta.env.VITE_DEV_SANDBOX === "true";
 const developerTelegramURL = "https://t.me/eqwertyry";
-
+const comboCategoryID = "66666666-6666-6666-6666-666666666001";
 const borjomiMenuItemID = "e487229d-84ed-4bdf-94ad-e6e51f6ec382";
 const recommendedMenuItemIDs = new Set(["44444444-4444-4444-4444-444444444013"]);
 const Terms = lazy(() => import("./legal").then((module) => ({ default: module.Terms })));
@@ -74,8 +74,6 @@ function isPublicInformationRoute(route: Route): boolean {
 
 export function App() {
   const [entryRoute, setEntryRoute] = useState<Route>(initialClientRoute);
-  const [location, setLocation] = useState<RestaurantLocation | null>(null);
-  const [publicLocale, setPublicLocale] = useState(() => loadLocale(initialLocale()));
 
   useEffect(() => {
     const onHash = () => setEntryRoute(currentRoute());
@@ -83,31 +81,23 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  if (isPortalPath() && !rawInitData() && !isPublicInformationRoute(entryRoute)) {
+  if (isPortalPath()) {
+    if (rawInitData()) return <ClientMiniApp />;
+    if (isPublicInformationRoute(entryRoute)) return <ClientMiniApp />;
     return <PortalLanding locale={loadLocale(initialLocale())} />;
   }
-  if (isPublicInformationRoute(entryRoute) && !location) {
-    return <Shell locale={publicLocale} route={entryRoute} onLocale={(locale) => { saveLocale(locale); setPublicLocale(locale); }} cartQuantity={0} header={clientCopy(publicLocale).brand}>
-      <PublicInformation route={entryRoute} locale={publicLocale} support="@Tako_Lako_N" />
-    </Shell>;
-  }
-  if (!location) return <LocationEntry onSelect={setLocation} />;
-  return <ClientMiniApp key={location.code} location={location} onChangeLocation={() => setLocation(null)} />;
+  return <ClientMiniApp />;
 }
 
-function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLocation; onChangeLocation(): void }) {
-  const api = useMemo(() => createApi(location.code), [location.code]);
+function ClientMiniApp() {
   const [route, setRoute] = useState<Route>(initialClientRoute);
   const [locale, setLocale] = useState<Locale>(() => loadLocale(initialLocale()));
   const [dayOffMenuVisible, setDayOffMenuVisible] = useState(false);
-  const [cart, setCart] = useState<CartState>(() => loadCart(location.code));
+  const [cart, setCart] = useState<CartState>(loadCart);
   const [additionCart, setAdditionCart] = useState<CartState>({ version: 1, lines: {} });
-  const [draft, setDraft] = useState<CheckoutDraft>(() => {
-    const stored = loadCheckoutDraft();
-    return { ...stored, pickupLocationCode: location.code, pickupAt: stored.pickupLocationCode === location.code ? stored.pickupAt : "" };
-  });
+  const [draft, setDraft] = useState<CheckoutDraft>(loadCheckoutDraft);
   const [data, setData] = useState<AppData>(() => {
-    const cached = loadCachedPublicData(locale, location.code);
+    const cached = loadCachedPublicData(locale);
     return { session: null, runtime: null, categories: cached?.categories || [], orders: [] };
   });
   const [ordersPage, setOrdersPage] = useState<Pick<OrderSummaryPage, "limit" | "offset" | "has_more">>({ limit: 20, offset: 0, has_more: false });
@@ -149,7 +139,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
   const availableCartLines = useMemo(() => cartLines.filter((line) => itemLookup.has(line.itemId)), [cartLines, itemLookup]);
   const availableAdditionLines = useMemo(() => additionLines.filter((line) => itemLookup.has(line.itemId)), [additionLines, itemLookup]);
   const checkoutCartKey = useMemo(() => checkoutCartSignature(availableCartLines), [availableCartLines]);
-  const checkoutSignature = useMemo(() => checkoutCartKey ? `${fulfillmentType}:${draft.pickupLocationCode}:${draft.pickupAt}:${draft.deliveryTimeMode}:${draft.deliveryRequestedAt}:${checkoutCartKey}` : "", [checkoutCartKey, draft.pickupLocationCode, draft.pickupAt, draft.deliveryRequestedAt, draft.deliveryTimeMode, fulfillmentType]);
+  const checkoutSignature = useMemo(() => checkoutCartKey ? `${fulfillmentType}:${draft.pickupAt}:${draft.deliveryTimeMode}:${draft.deliveryRequestedAt}:${checkoutCartKey}` : "", [checkoutCartKey, draft.pickupAt, draft.deliveryRequestedAt, draft.deliveryTimeMode, fulfillmentType]);
   const additionSignature = useMemo(() => checkoutCartSignature(availableAdditionLines), [availableAdditionLines]);
   const cartQuantity = availableCartLines.reduce((sum, line) => sum + line.quantity, 0);
   const additionQuantity = availableAdditionLines.reduce((sum, line) => sum + line.quantity, 0);
@@ -162,7 +152,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
   const dayOffBlocked = isDayOffRuntime(data.runtime) && (data.runtime?.reason === "manual_day_off" || route.name !== "booking") && !isOwnerTelegramId(data.session?.telegram_user_id) && !dayOffMenuVisible;
   const paymentMethods = useMemo(() => checkoutPaymentMethods(data.runtime?.enabled_payments || []), [data.runtime?.enabled_payments]);
   const cashLocationRequired = data.runtime?.cash_location_required ?? true;
-  const deliveryEnabled = location.code === "telep" && data.runtime?.delivery_enabled !== false;
+  const deliveryEnabled = data.runtime?.delivery_enabled !== false;
   const persistentCityEnabled = verifiedContact?.city_verification_enabled === true;
   const savedCityVerified = persistentCityEnabled && Boolean(verifiedContact?.city_verified_at);
   const deliveryTimingEnabled = data.runtime?.delivery_timing_enabled === true && data.session?.delivery_timing_access === true;
@@ -195,7 +185,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
   const authRetry = useMemo(() => createSingleFlightAuthRetry({
     authenticate: () => api.authenticate(locale).then(applySession),
     isAuthError: isAuthErrorLike,
-  }), [api, applySession, locale]);
+  }), [applySession, locale]);
 
   const withAuth = useCallback(<T,>(action: (authToken: string) => Promise<T>, authToken = token): Promise<T> => {
     return authRetry.withAuth(action, authToken);
@@ -205,7 +195,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     setError("");
     const response = await api.bootstrap(locale);
     const categories = normalizeMenuCategories(response.categories);
-    saveCachedPublicData(locale, response.menu_revision ?? 0, categories, location.code);
+    saveCachedPublicData(locale, response.menu_revision ?? 0, categories);
     setData({
       session: response.session || null,
       runtime: response.runtime,
@@ -214,7 +204,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     });
     setVerifiedContact(response.contact || { verified: false });
     return response.session || null;
-  }, [api, locale, location.code]);
+  }, [locale]);
 
   useEffect(() => {
     if (publicInformationRoute) {
@@ -297,7 +287,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
   }, [data.runtime]);
 
   useEffect(() => {
-    if (route.name !== "checkout" || deliveryEnabled || !data.runtime?.pickup_enabled || fulfillmentType !== "delivery") return;
+    if (route.name !== "checkout" || data.runtime?.delivery_enabled !== false || !data.runtime.pickup_enabled || fulfillmentType !== "delivery") return;
     const nextDraft = { ...draft, fulfillmentType: "pickup" as const, deliveryTimeMode: "ASAP" as const, deliveryRequestedAt: "" };
     setFulfillmentType("pickup");
     setDraft(nextDraft);
@@ -305,7 +295,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     setCalculation(null);
     setCashLocation(null);
     clearCheckoutProgress();
-  }, [deliveryEnabled, data.runtime?.pickup_enabled, draft, fulfillmentType, route.name]);
+  }, [data.runtime?.delivery_enabled, data.runtime?.pickup_enabled, draft, fulfillmentType, route.name]);
 
   useEffect(() => {
     if (!paymentMethods.includes(paymentMethod)) setPaymentMethod(paymentMethods[0] || "cash");
@@ -322,16 +312,6 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
       })
       .catch((err) => alive && setError(errorText(err, locale)));
     return () => { alive = false; };
-  }, [token, route.name, fulfillmentType, locale, withAuth]);
-
-  useEffect(() => {
-    if (!token || route.name !== "checkout" || fulfillmentType !== "pickup") return;
-    return startVisiblePolling(async (signal) => {
-      try {
-        const result = await withAuth((authToken) => api.reservationLocations(authToken, signal), token);
-        if (!signal.aborted) setReservationLocations(result.locations.filter((location) => location.code === "telep" || location.code === "podbara"));
-      } catch (err) { if (!signal.aborted) setError(errorText(err, locale)); }
-    }, 10000, true);
   }, [token, route.name, fulfillmentType, locale, withAuth]);
 
   useEffect(() => {
@@ -499,7 +479,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
   function updateLocale(next: Locale) {
     setLocale(next);
     saveLocale(next);
-    const cached = loadCachedPublicData(next, location.code);
+    const cached = loadCachedPublicData(next);
     setData((current) => ({
       ...current,
       session: null,
@@ -522,7 +502,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     };
     const next = upsertCartLine(cart, line);
     setCart(next);
-    saveCart(next, location.code);
+    saveCart(next);
     setCalculation(null);
     setCashLocation(null);
     clearCheckoutProgress();
@@ -549,7 +529,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     delete nextLines[itemId];
     const next = { version: 1, lines: nextLines } satisfies CartState;
     setCart(next);
-    saveCart(next, location.code);
+    saveCart(next);
     setCalculation(null);
     setCashLocation(null);
     clearCheckoutProgress();
@@ -589,7 +569,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     if (!changed) return;
     const next = { version: 1, lines: nextLines } satisfies CartState;
     setCart(next);
-    saveCart(next, location.code);
+    saveCart(next);
     setCalculation(null);
     setCashLocation(null);
     clearCheckoutProgress();
@@ -725,10 +705,6 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
       setError(checkoutCopy(locale).nextAddress);
       return;
     }
-    if (!deliverySelected && !reservationLocations.some((location) => location.code === draft.pickupLocationCode && location.pickup_open !== false)) {
-      setError(checkoutCopy(locale).pickupLocationClosed);
-      return;
-    }
     if (!deliverySelected && !draft.pickupAt) {
       setError(checkoutCopy(locale).pickupTimeRequired);
       return;
@@ -766,7 +742,6 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
           address: deliverySelected ? buildCheckoutAddress(draft, locale) : "",
           comment: draft.comment.trim(),
           fulfillment_type: fulfillmentType,
-          pickup_location_code: deliverySelected ? undefined : draft.pickupLocationCode,
           pickup_at: deliverySelected ? undefined : draft.pickupAt,
           delivery_time_mode: deliverySelected && deliveryTimingEnabled ? draft.deliveryTimeMode : undefined,
           delivery_requested_at: deliverySelected && deliveryTimingEnabled && draft.deliveryTimeMode === "SCHEDULED" ? draft.deliveryRequestedAt : undefined,
@@ -776,12 +751,12 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
           terms_version: termsVersion,
           locale,
         },
-        pendingIdempotencyKey(location.code),
+        pendingIdempotencyKey(),
       ), token);
-      clearCart(location.code);
+      clearCart();
       clearCheckoutProgress();
-      resetPendingIdempotencyKey(location.code);
-      setCart(loadCart(location.code));
+      resetPendingIdempotencyKey();
+      setCart(loadCart());
       setCalculation(null);
       setCashLocation(null);
       setTermsAccepted(false);
@@ -794,14 +769,13 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
         updateDraft({ pickupAt: "" });
         try {
           setPickupSlots(await withAuth((authToken) => api.pickupSlots(authToken), token));
-          if (code === "PICKUP_UNAVAILABLE") setReservationLocations((await withAuth((authToken) => api.reservationLocations(authToken), token)).locations);
         } catch {
           setPickupSlots({ timezone: "Europe/Belgrade", date: "", slots: [] });
         }
       }
       if (deliverySelected && (code === "DELIVERY_SLOT_UNAVAILABLE" || code === "DELIVERY_TIMING_UNAVAILABLE")) {
         updateDraft({ deliveryRequestedAt: "" });
-        resetPendingIdempotencyKey(location.code);
+        resetPendingIdempotencyKey();
         try {
           setDeliverySlots(await withAuth((authToken) => api.deliverySlots(authToken), token));
         } catch {
@@ -958,10 +932,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     route.name === "dish" ? (
       <Dish item={itemLookup.get(route.id)} line={cart.lines[route.id]} onSetLine={setLine} locale={locale} />
     ) : route.name === "add" ? (
-      routedOrder && (routedOrder.menu_location_code || "telep") !== location.code ? <div className="state">
-        <p>{locationCopy(locale).orderLocation} <strong>{reservationLocationName(routedOrder.menu_location_code || "telep", locale)}</strong></p>
-        <button type="button" onClick={onChangeLocation}>{locationCopy(locale).change}</button>
-      </div> : <AddToOrder
+      <AddToOrder
         order={fullOrderFromCache(data.orders, route.id)}
         locale={locale}
         categories={data.categories}
@@ -992,7 +963,8 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
         deliverySlots={deliverySlots}
         deliveryTimingEnabled={deliveryTimingEnabled}
         deliveryMinimumOrderMinor={data.runtime?.delivery_minimum_order_minor ?? 0}
-        pickupLocation={reservationLocations.find((item) => item.code === location.code)}
+        pickupAddress={data.runtime?.pickup_address || "Tako Lako, Novi Sad"}
+        pickupMapUrl={data.runtime?.pickup_map_url || ""}
         pickupEnabled={data.runtime?.pickup_enabled !== false}
         paymentMethod={paymentMethod}
         paymentMethods={paymentMethods}
@@ -1045,18 +1017,13 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
 
   return (
     <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff}>
-      <div className="current-location">
-        <span><strong>{reservationLocationName(location.code, locale, location.name)}</strong> · {location.address}</span>
-        <button type="button" disabled={submitting || additionSubmitting} onClick={() => { replaceRoute({ name: "menu" }); onChangeLocation(); }}>{locationCopy(locale).change}</button>
-      </div>
       {error && (
         <div className="notice error">
           <Icon name="alert" size={18} />
           <span>{error}</span>
         </div>
       )}
-      {route.name === "menu" && location.code === "podbara" && <div className="closed-banner" role="status">{locationCopy(locale).pickupOnly}</div>}
-      {route.name === "menu" && location.code === "telep" && data.runtime?.delivery_enabled === false && (
+      {route.name === "menu" && data.runtime?.delivery_enabled === false && (
         <div className="closed-banner" role="status">{ui.deliveryTemporarilyClosed}</div>
       )}
       {route.name === "menu" && !data.session && !devSandbox && <OpenInTelegramCard locale={locale} />}
@@ -1421,15 +1388,14 @@ function MenuPrice({ item }: { item: MenuItem }) {
 function Menu({ categories, cart, locale, onSetLine }: { categories: AppData["categories"]; cart: CartState; locale: Locale; onSetLine: (item: MenuItem, quantity: number) => void }) {
   const copy = clientCopy(locale);
   const [comboIndex, setComboIndex] = useState(0);
-  const comboCategory = categories.find((category) => isComboCategory(category.id));
-  const regularCategories = categories.filter((category) => !isComboCategory(category.id));
+  const comboCategory = categories.find((category) => category.id === comboCategoryID);
+  const regularCategories = categories.filter((category) => category.id !== comboCategoryID);
   const regularItems = menuDisplayItems(regularCategories);
   const menuTitle = locale === "sr" ? "Meni" : locale === "en" ? "Menu" : "Меню";
   const groups = [
     ...(comboCategory?.items.length ? [{ key: "combo", title: comboCategory.title, items: menuDisplayItems([comboCategory]), combo: true }] : []),
     { key: "menu", title: menuTitle, items: regularItems, combo: false },
   ];
-  if (!comboCategory?.items.length && !regularItems.length) return <div className="state">{locationCopy(locale).empty}</div>;
   return (
     <div className="page">
       <section className="menu-section">
@@ -1571,7 +1537,7 @@ function AddToOrder({
             const startQuantity = alreadyInOrder ? 1 : itemMinQuantity(item);
             const minSelectedQuantity = alreadyInOrder ? 1 : itemMinQuantity(item);
             const { description } = splitRecommendationDescription(item.description);
-            const isCombo = isComboCategory(item.category_id);
+            const isCombo = item.category_id === comboCategoryID;
             return (
               <article className={qty > 0 ? "dish-card in-cart" : "dish-card"} key={item.id}>
                 <DishVisual item={item} visualIndex={visualIndex} locale={locale} />
@@ -1624,7 +1590,7 @@ function Dish({ item, line, locale, onSetLine }: { item?: MenuItem; line?: CartL
   if (!item) return <div className="state">{clientCopy(locale).dishNotFound}</div>;
   const minQuantity = itemMinQuantity(item);
   const { description } = splitRecommendationDescription(item.description);
-  const isCombo = isComboCategory(item.category_id);
+  const isCombo = item.category_id === comboCategoryID;
   return (
     <div className="page narrow dish-page">
       <DishVisual item={item} visualIndex={2} locale={locale} hero />
@@ -1812,7 +1778,8 @@ function Checkout({
   deliverySlots,
   deliveryTimingEnabled,
   deliveryMinimumOrderMinor,
-  pickupLocation,
+  pickupAddress,
+  pickupMapUrl,
   pickupEnabled,
   paymentMethod,
   paymentMethods,
@@ -1849,7 +1816,8 @@ function Checkout({
   deliverySlots: DeliverySlots | null;
   deliveryTimingEnabled: boolean;
   deliveryMinimumOrderMinor: number;
-  pickupLocation: ReservationLocation | undefined;
+  pickupAddress: string;
+  pickupMapUrl: string;
   pickupEnabled: boolean;
   paymentMethod: Extract<PaymentMethod, "cash" | "crypto">;
   paymentMethods: Array<Extract<PaymentMethod, "cash" | "crypto">>;
@@ -1910,9 +1878,8 @@ function Checkout({
   const fulfillmentAvailable = deliverySelected ? deliveryEnabled : pickupEnabled;
   const addressReady = !deliverySelected || Boolean(draft.street.trim() && draft.houseNumber.trim());
   const pickupTimeReady = deliverySelected || (pickupEnabled && Boolean(draft.pickupAt));
-  const pickupLocationReady = deliverySelected || Boolean(pickupLocation && pickupLocation.pickup_open !== false);
   const deliveryTimeReady = !deliverySelected || !deliveryTimingEnabled || draft.deliveryTimeMode === "ASAP" || Boolean(draft.deliveryRequestedAt);
-  const canSubmit = checkoutOpen && !submitting && fulfillmentAvailable && deliveryMinimumReady && addressReady && locationVerified && pickupLocationReady && pickupTimeReady && deliveryTimeReady && termsAccepted;
+  const canSubmit = checkoutOpen && !submitting && fulfillmentAvailable && deliveryMinimumReady && addressReady && locationVerified && pickupTimeReady && deliveryTimeReady && termsAccepted;
   const checkoutHint = !checkoutOpen
     ? checkoutClosedLabel
     : !fulfillmentAvailable
@@ -1921,8 +1888,6 @@ function Checkout({
       ? deliveryMinimumText(locale, deliveryMinimumOrderMinor, deliverySubtotal)
       : !addressReady
       ? copy.nextAddress
-      : !pickupLocationReady
-        ? pickupLocation ? copy.pickupLocationClosed : copy.pickupLocationsLoading
       : !pickupTimeReady
         ? copy.nextPickupTime
         : !deliveryTimeReady
@@ -2035,18 +2000,19 @@ function Checkout({
         )}
         {!deliverySelected && (
           <section className="pickup-checkout" aria-label={copy.pickupTitle}>
-            <div className="pickup-location-picker">
-              {pickupLocation ? <>
-                <strong>{reservationLocationName(pickupLocation.code, locale, pickupLocation.name)}</strong>
-                <p>{pickupLocation.address}</p>
-                <a href={locationMapURL(pickupLocation.address)} target="_blank" rel="noreferrer">{copy.openMap}</a>
-              </> : <p>{copy.pickupLocationsLoading}</p>}
+            <div className="pickup-place">
+              <Icon name="location" size={22} />
+              <div>
+                <strong>{copy.pickupPlaceTitle}</strong>
+                <p>{pickupAddress}</p>
+              </div>
+              {pickupMapUrl && <a href={pickupMapUrl} target="_blank" rel="noreferrer">{copy.openMap}</a>}
             </div>
             <div className="pickup-time-picker">
               <strong>{copy.pickupTimeTitle}</strong>
               <p>{copy.pickupTimeHint}</p>
-              {!pickupEnabled || pickupLocation?.pickup_open === false ? (
-                <div className="notice error">{pickupEnabled ? copy.pickupLocationClosed : copy.pickupDisabled}</div>
+              {!pickupEnabled ? (
+                <div className="notice error">{copy.pickupDisabled}</div>
               ) : pickupSlots?.slots.length ? (
                 <div className="pickup-slots">
                   {pickupSlots.slots.map((slot, index) => (
@@ -2224,8 +2190,6 @@ function checkoutCopy(locale: Locale) {
       pickupDescription: "забрать в ресторане",
       pickupSelected: "Приготовим заказ к выбранному времени. Курьер этот заказ не получает.",
       pickupPlaceTitle: "Самовывоз из Tako Lako",
-      pickupLocationsLoading: "Загружаем адреса…",
-      pickupLocationClosed: "Самовывоз временно закрыт",
       openMap: "Карта",
       pickupTimeTitle: "Когда вы заберёте заказ?",
       pickupTimeHint: "Выберите точное время — приготовим блюда непосредственно перед вашим приходом.",
@@ -2290,8 +2254,6 @@ function checkoutCopy(locale: Locale) {
       pickupDescription: "preuzimanje u restoranu",
       pickupSelected: "Porudžbinu pripremamo za izabrano vreme. Kurir ne dobija ovu porudžbinu.",
       pickupPlaceTitle: "Preuzimanje u Tako Lako",
-      pickupLocationsLoading: "Učitavamo adrese…",
-      pickupLocationClosed: "Preuzimanje je privremeno zatvoreno",
       openMap: "Mapa",
       pickupTimeTitle: "Kada preuzimate porudžbinu?",
       pickupTimeHint: "Izaberite tačno vreme — jela pripremamo neposredno pre dolaska.",
@@ -2356,8 +2318,6 @@ function checkoutCopy(locale: Locale) {
       pickupDescription: "collect at the restaurant",
       pickupSelected: "We prepare the order for your selected time. The courier will not receive it.",
       pickupPlaceTitle: "Pickup from Tako Lako",
-      pickupLocationsLoading: "Loading addresses…",
-      pickupLocationClosed: "Pickup temporarily closed",
       openMap: "Map",
       pickupTimeTitle: "When will you collect the order?",
       pickupTimeHint: "Choose an exact time — we prepare the food shortly before you arrive.",

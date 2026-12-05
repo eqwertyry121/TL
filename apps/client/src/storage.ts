@@ -1,4 +1,4 @@
-import type { Category, MenuLocationCode } from "@tk-delivery/api-client/generated";
+import type { Category } from "@tk-delivery/api-client/generated";
 import type { Calculation, CartLine, CartState, CashLocationChallenge, CheckoutDraft, Locale } from "./types";
 
 const CART_KEY = "tk-client-cart-v1";
@@ -71,19 +71,14 @@ const emptyCheckoutDraft = (): CheckoutDraft => ({
   entrance: "",
   comment: "",
   fulfillmentType: "delivery",
-  pickupLocationCode: "",
   pickupAt: "",
   deliveryTimeMode: "ASAP",
   deliveryRequestedAt: "",
 });
 
-function locationStorageKey(key: string, location: MenuLocationCode): string {
-  return location === "telep" ? key : `${key}.${location}`;
-}
-
-export function loadCart(location: MenuLocationCode = "telep"): CartState {
+export function loadCart(): CartState {
   try {
-    const parsed = JSON.parse(localStorage.getItem(locationStorageKey(CART_KEY, location)) || "");
+    const parsed = JSON.parse(localStorage.getItem(CART_KEY) || "");
     if (parsed?.version === 1 && parsed.lines && typeof parsed.lines === "object") {
       return parsed;
     }
@@ -93,16 +88,16 @@ export function loadCart(location: MenuLocationCode = "telep"): CartState {
   return { version: 1, lines: {} };
 }
 
-export function saveCart(cart: CartState, location: MenuLocationCode = "telep"): void {
+export function saveCart(cart: CartState): void {
   try {
-    localStorage.setItem(locationStorageKey(CART_KEY, location), JSON.stringify(cart));
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
   } catch {
     // Cart persistence is best-effort; current in-memory state stays usable.
   }
 }
 
-export function clearCart(location: MenuLocationCode = "telep"): void {
-  removeLocalStorageItem(locationStorageKey(CART_KEY, location));
+export function clearCart(): void {
+  removeLocalStorageItem(CART_KEY);
 }
 
 export function upsertCartLine(cart: CartState, line: CartLine): CartState {
@@ -229,8 +224,8 @@ export function saveLocale(locale: Locale): void {
   }
 }
 
-export function loadCachedPublicData(locale: Locale, location: MenuLocationCode = "telep"): CachedPublicData | null {
-  const key = locationStorageKey(publicDataKey(locale), location);
+export function loadCachedPublicData(locale: Locale): CachedPublicData | null {
+  const key = publicDataKey(locale);
   try {
     removeLocalStorageItem(LEGACY_PUBLIC_DATA_KEY);
     const parsed = JSON.parse(localStorage.getItem(key) || "") as CachedPublicData;
@@ -251,10 +246,10 @@ export function loadCachedPublicData(locale: Locale, location: MenuLocationCode 
   return null;
 }
 
-export function saveCachedPublicData(locale: Locale, menuRevision: number, categories: Category[], location: MenuLocationCode = "telep"): void {
+export function saveCachedPublicData(locale: Locale, menuRevision: number, categories: Category[]): void {
   try {
     removeLocalStorageItem(LEGACY_PUBLIC_DATA_KEY);
-    localStorage.setItem(locationStorageKey(publicDataKey(locale), location), JSON.stringify({
+    localStorage.setItem(publicDataKey(locale), JSON.stringify({
       version: 2,
       locale,
       menu_revision: menuRevision,
@@ -270,14 +265,13 @@ function publicDataKey(locale: Locale): string {
   return `${PUBLIC_DATA_KEY_PREFIX}${locale}`;
 }
 
-export function pendingIdempotencyKey(location: MenuLocationCode = "telep"): string {
+export function pendingIdempotencyKey(): string {
   clearLegacySensitiveLocalStorage();
-  const storageKey = locationStorageKey(IDEMPOTENCY_KEY, location);
   try {
-    let key = sessionStorage.getItem(storageKey);
+    let key = sessionStorage.getItem(IDEMPOTENCY_KEY);
     if (!key) {
       key = crypto.randomUUID();
-      sessionStorage.setItem(storageKey, key);
+      sessionStorage.setItem(IDEMPOTENCY_KEY, key);
     }
     return key;
   } catch {
@@ -285,8 +279,8 @@ export function pendingIdempotencyKey(location: MenuLocationCode = "telep"): str
   }
 }
 
-export function resetPendingIdempotencyKey(location: MenuLocationCode = "telep"): void {
-  removeSessionStorageItem(locationStorageKey(IDEMPOTENCY_KEY, location));
+export function resetPendingIdempotencyKey(): void {
+  removeSessionStorageItem(IDEMPOTENCY_KEY);
 }
 
 export function pendingAdditionIdempotencyKey(orderId: string, signature: string): string {

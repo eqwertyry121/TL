@@ -1,4 +1,4 @@
-import type { AdminCategory, AdminMenuItem, Category, MenuLocationCode, Order, Reservation, ReservationAvailability, RestaurantLocation, Runtime, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
+import type { AdminCategory, AdminMenuItem, Category, Order, Reservation, ReservationAvailability, Runtime, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
 import { demoCategories, demoRuntime } from "./fixtures";
 import { demoReservationLocations } from "@tk-delivery/api-client/reservation-locations";
 import { rawInitData, telegramUser } from "./telegram";
@@ -13,16 +13,16 @@ const demoReservationKey = "tk-client-demo-reservation-v1";
 const getCache = new Map<string, { etag: string; payload: unknown }>();
 const getCacheLimit = 64;
 
-export function createApi(location: MenuLocationCode = "telep"): Api {
+export function createApi(): Api {
   const appEnv = import.meta.env.VITE_APP_ENV || (import.meta.env.PROD ? "production" : "development");
   const demoMode = import.meta.env.VITE_DEMO_MODE === "true" && appEnv !== "production";
   const baseURL = import.meta.env.VITE_API_BASE_URL || "";
-  if (demoMode || (appEnv !== "production" && !baseURL)) return demoApi(location);
+  if (demoMode || (appEnv !== "production" && !baseURL)) return demoApi();
   if (!baseURL) return unconfiguredApi();
-  return realApi(baseURL, location);
+  return realApi(baseURL);
 }
 
-function realApi(baseURL: string, location: MenuLocationCode): Api {
+function realApi(baseURL: string): Api {
   const authenticate = async (_locale: Locale) => {
     const response = await post(`${baseURL}/api/v1/auth/telegram`, {
       audience: "client",
@@ -33,12 +33,10 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
   };
   return {
     mode: "real",
-    locations: (signal) => get(`${baseURL}/api/v1/locations`, undefined, signal),
     async bootstrap(locale) {
       try {
         return await post(`${baseURL}/api/v1/bootstrap/client`, {
           locale,
-          location_code: location,
           init_data: rawInitData(),
         });
       } catch (err) {
@@ -47,7 +45,7 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
 
       const [runtime, menu] = await Promise.all([
         get(`${baseURL}/api/v1/runtime`),
-        get(`${baseURL}/api/v1/menu?locale=${locale}&location=${location}`),
+        get(`${baseURL}/api/v1/menu?locale=${locale}`),
       ]);
       const fallback = {
         runtime,
@@ -62,8 +60,8 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
     },
     authenticate,
     runtime: (signal) => get(`${baseURL}/api/v1/runtime`, undefined, signal),
-    menu: (locale) => get(`${baseURL}/api/v1/menu?locale=${locale}&location=${location}`),
-    calculate: (token, items, fulfillmentType, timing = {}) => post(`${baseURL}/api/v1/orders/calculate`, { items, fulfillment_type: fulfillmentType, menu_location_code: location, ...timing }, token),
+    menu: (locale) => get(`${baseURL}/api/v1/menu?locale=${locale}`),
+    calculate: (token, items, fulfillmentType, timing = {}) => post(`${baseURL}/api/v1/orders/calculate`, { items, fulfillment_type: fulfillmentType, ...timing }, token),
     deliverySlots: (token) => get(`${baseURL}/api/v1/delivery/slots`, token),
     pickupSlots: (token) => get(`${baseURL}/api/v1/pickup/slots`, token),
     calculateAddition: (token, orderId, items) => post(`${baseURL}/api/v1/orders/${orderId}/addition/calculate`, { items }, token),
@@ -72,7 +70,7 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
     getCashLocationChallenge: (token, id, signal) => get(`${baseURL}/api/v1/cash-location/challenges/${id}`, token, signal),
     verifyCashLocationChallenge: (token, id, input) => post(`${baseURL}/api/v1/cash-location/challenges/${id}/telegram-webapp-location`, input, token),
     createOrder: (token, input, idempotencyKey) =>
-      post(`${baseURL}/api/v1/orders`, { ...input, menu_location_code: location }, token, { "Idempotency-Key": idempotencyKey }),
+      post(`${baseURL}/api/v1/orders`, input, token, { "Idempotency-Key": idempotencyKey }),
     addOrderItems: (token, orderId, input, idempotencyKey) =>
       post(`${baseURL}/api/v1/orders/${orderId}/addition`, input, token, { "Idempotency-Key": idempotencyKey }),
     getOrder: (token, id, signal) => get(`${baseURL}/api/v1/orders/${id}`, token, signal),
@@ -86,7 +84,7 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
   };
 }
 
-function demoApi(location: MenuLocationCode): Api {
+function demoApi(): Api {
   const authenticate = async () => {
     const profile = demoTelegramProfile();
     return {
@@ -102,16 +100,13 @@ function demoApi(location: MenuLocationCode): Api {
   };
   return {
     mode: "demo",
-    async locations() {
-      return { locations: demoReservationLocations().map(({ code, name, address }) => ({ code: code as MenuLocationCode, name, address } satisfies RestaurantLocation)) };
-    },
     async bootstrap() {
       const session = await authenticate();
       return {
         session,
         roles: ["CLIENT"],
         runtime: await this.runtime(),
-        categories: loadDemoCategories(location),
+        categories: loadDemoCategories(),
         menu_revision: 1,
         orders: [],
         contact: { verified: false },
@@ -122,13 +117,13 @@ function demoApi(location: MenuLocationCode): Api {
       return { ...loadDemoRuntime(), server_time: new Date().toISOString() };
     },
     async menu() {
-      return { categories: loadDemoCategories(location) };
+      return { categories: loadDemoCategories() };
     },
     async calculate(_token, items, fulfillmentType, timing = {}) {
-      if (fulfillmentType === "delivery" && (location !== "telep" || !loadDemoSettings().delivery_enabled)) {
+      if (fulfillmentType === "delivery" && !loadDemoSettings().delivery_enabled) {
         throw apiError("DELIVERY_UNAVAILABLE");
       }
-      const categories = loadDemoCategories(location);
+      const categories = loadDemoCategories();
       const lookup = menuLookup(categories);
       const calculationItems = items.map(({ item_id, quantity }) => {
         const item = lookup.get(item_id);
@@ -201,7 +196,7 @@ function demoApi(location: MenuLocationCode): Api {
       if (!order || order.fulfillment_status !== "NEW" || order.payment_method !== "cash" || order.latest_addition) {
         throw apiError("ORDER_STATUS_CONFLICT");
       }
-      const categories = loadDemoCategories(order.menu_location_code || "telep");
+      const categories = loadDemoCategories();
       const lookup = menuLookup(categories);
       const calculationItems = items.map(({ item_id, quantity }) => {
         const item = lookup.get(item_id);
@@ -269,10 +264,9 @@ function demoApi(location: MenuLocationCode): Api {
       const orders = loadDemoOrders();
       const existing = orders.find((order) => (order as DemoOrder).__key === idempotencyKey);
       if (existing) return stripDemo(existing);
-      if (input.fulfillment_type === "delivery" && (location !== "telep" || !runtime.delivery_enabled)) {
+      if (input.fulfillment_type === "delivery" && !runtime.delivery_enabled) {
         throw apiError("DELIVERY_UNAVAILABLE");
       }
-      if (input.fulfillment_type === "pickup" && demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "telep"))?.pickup_open === false) throw apiError("PICKUP_UNAVAILABLE");
       const decoded = loadDemoCalculation(input.calculation_token);
       const decodedFulfillmentType = decoded.fulfillment_type || "delivery";
       if (decodedFulfillmentType !== input.fulfillment_type) {
@@ -286,7 +280,6 @@ function demoApi(location: MenuLocationCode): Api {
         client_first_name: profile.first_name,
         client_photo_url: profile.photo_url,
         fulfillment_type: input.fulfillment_type,
-        menu_location_code: location,
         fulfillment_status: "NEW",
         payment_method: input.payment_method,
         payment_status: input.payment_method === "crypto" ? "PAID" : "CASH_PENDING",
@@ -300,8 +293,6 @@ function demoApi(location: MenuLocationCode): Api {
         version: 1,
         created_at: new Date().toISOString(),
         pickup_at: input.fulfillment_type === "pickup" ? input.pickup_at : undefined,
-        pickup_location_code: input.fulfillment_type === "pickup" ? input.pickup_location_code || "telep" : undefined,
-        pickup_address: input.fulfillment_type === "pickup" ? demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "telep"))?.address : undefined,
         can_add_items: true,
         add_items_until: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
         items: decoded.items.map((item) => ({
@@ -428,7 +419,6 @@ function unconfiguredApi(): Api {
   };
   return {
     mode: "real",
-    locations: fail,
     bootstrap: fail,
     authenticate: fail,
     runtime: fail,
@@ -765,12 +755,12 @@ function timeToSeconds(value: string): number {
   return (Number.isFinite(hours) ? hours : 0) * 3600 + (Number.isFinite(minutes) ? minutes : 0) * 60;
 }
 
-function loadDemoCategories(location: MenuLocationCode): Category[] {
+function loadDemoCategories(): Category[] {
   const menu = loadJSON<{ categories: AdminCategory[]; items: AdminMenuItem[] } | null>(demoMenuKey, null);
-  if (!menu) return location === "telep" ? demoCategories : [];
+  if (!menu) return demoCategories;
   const items = menu.items.map(normalizeDemoMenuItem);
   return menu.categories
-    .filter((category) => category.visible && !category.archived && (category.location_code || "telep") === location)
+    .filter((category) => category.visible && !category.archived)
     .sort((a, b) => a.sort_order - b.sort_order)
     .map((category) => ({
       id: category.id,

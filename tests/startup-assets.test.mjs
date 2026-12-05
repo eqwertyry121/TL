@@ -56,10 +56,9 @@ test("kitchen fulfillment tabs stay in normal document flow", () => {
 
 test("client root fallback with Telegram initData does not trigger a second document load", () => {
   const source = readSource("apps/client/src/App.tsx");
-  const appBody = sliceBetween(source, "export function App()", "function ClientMiniApp(");
+  const appBody = sliceBetween(source, "export function App()", "function ClientMiniApp()");
 
-  assertIncludes(appBody, "isPortalPath() && !rawInitData()");
-  assertIncludes(appBody, "if (!location) return <LocationEntry");
+  assertIncludes(appBody, "if (rawInitData()) return <ClientMiniApp />;");
   assertNotIncludes(source, "window.location.replace(`/main");
   assertNotIncludes(source, "function TelegramMainRedirect");
 });
@@ -133,7 +132,7 @@ test("client shows combos inline without a separate transition control", () => {
   assertIncludes(menuBody, 'className="combo-savings-inline"');
   assertIncludes(styles, ".combo-strip .link-title");
   assertIncludes(menuBody, "combo-card");
-  assertIncludes(source, 'isComboCategory(item.category_id)');
+  assertIncludes(source, 'item.category_id === comboCategoryID');
   assertNotIncludes(source, 'className="combo-savings-badge"');
   assertIncludes(source, 'className="combo-savings-inline"');
   assertIncludes(source, '"Выгода до 10%"');
@@ -161,10 +160,9 @@ test("client legal pages stay available without Telegram authentication", () => 
   const appSource = readSource("apps/client/src/App.tsx");
   const routeSource = readSource("apps/client/src/route.ts");
   const legalSource = readSource("apps/client/src/legal.tsx");
-  const appBody = sliceBetween(appSource, "export function App()", "function ClientMiniApp(");
+  const appBody = sliceBetween(appSource, "export function App()", "function ClientMiniApp()");
 
-  assertIncludes(appBody, "if (isPublicInformationRoute(entryRoute) && !location)");
-  assertIncludes(appBody, "<PublicInformation route={entryRoute}");
+  assertIncludes(appBody, "if (isPublicInformationRoute(entryRoute)) return <ClientMiniApp />;");
   for (const route of ["terms", "returns", "privacy"]) {
     assertIncludes(routeSource, `if (parts[0] === "${route}")`);
     assertIncludes(legalSource, `route.name === "${route}"`);

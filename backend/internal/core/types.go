@@ -274,7 +274,6 @@ type ReservationLocation struct {
 	MaxGuests    int    `json:"max_guests"`
 	Mode         string `json:"booking_mode"`
 	IsOpen       bool   `json:"is_open"`
-	PickupOpen   bool   `json:"pickup_open"`
 	SeatCapacity int    `json:"seat_capacity"`
 	StepMinutes  int    `json:"slot_step_minutes"`
 	Duration     int    `json:"duration_minutes"`
@@ -331,18 +330,17 @@ type ScheduleDay struct {
 }
 
 type AdminCategory struct {
-	LocationCode string    `json:"location_code"`
-	ID           uuid.UUID `json:"id"`
-	TitleRU      string    `json:"title_ru"`
-	TitleSR      string    `json:"title_sr"`
-	TitleEN      string    `json:"title_en"`
-	SortOrder    int       `json:"sort_order"`
-	Visible      bool      `json:"visible"`
-	Archived     bool      `json:"archived"`
-	ItemCount    int       `json:"item_count"`
-	Version      int       `json:"version"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID        uuid.UUID `json:"id"`
+	TitleRU   string    `json:"title_ru"`
+	TitleSR   string    `json:"title_sr"`
+	TitleEN   string    `json:"title_en"`
+	SortOrder int       `json:"sort_order"`
+	Visible   bool      `json:"visible"`
+	Archived  bool      `json:"archived"`
+	ItemCount int       `json:"item_count"`
+	Version   int       `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type AdminMenuItem struct {
@@ -465,7 +463,6 @@ type VerifiedContact struct {
 }
 
 type Order struct {
-	MenuLocationCode           string            `json:"menu_location_code"`
 	ID                         uuid.UUID         `json:"id"`
 	PublicNumber               int               `json:"public_number"`
 	ClientUserID               uuid.UUID         `json:"client_user_id,omitempty"`
@@ -492,7 +489,6 @@ type Order struct {
 	PickupAt                   *time.Time        `json:"pickup_at,omitempty"`
 	PickupOriginalAt           *time.Time        `json:"pickup_original_at,omitempty"`
 	PickupCookAt               *time.Time        `json:"pickup_cook_at,omitempty"`
-	PickupLocationCode         string            `json:"pickup_location_code,omitempty"`
 	PickupAddress              string            `json:"pickup_address,omitempty"`
 	PickupInstructions         string            `json:"pickup_instructions,omitempty"`
 	DeliveryTimeMode           string            `json:"delivery_time_mode,omitempty"`
@@ -516,7 +512,6 @@ type Order struct {
 }
 
 type OrderSummary struct {
-	MenuLocationCode           string            `json:"menu_location_code"`
 	ID                         uuid.UUID         `json:"id"`
 	PublicNumber               int               `json:"public_number"`
 	ClientUsername             string            `json:"client_username,omitempty"`
@@ -535,7 +530,6 @@ type OrderSummary struct {
 	CreatedAt                  time.Time         `json:"created_at"`
 	ReadyAt                    *time.Time        `json:"ready_at,omitempty"`
 	PickupAt                   *time.Time        `json:"pickup_at,omitempty"`
-	PickupLocationCode         string            `json:"pickup_location_code,omitempty"`
 	DeliveryTimeMode           string            `json:"delivery_time_mode,omitempty"`
 	DeliveryRequestedAt        *time.Time        `json:"delivery_requested_at,omitempty"`
 	DeliveryTargetAt           *time.Time        `json:"delivery_target_at,omitempty"`

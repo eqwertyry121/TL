@@ -28,46 +28,14 @@ type CreateReservationInput struct {
 	Locale       string `json:"locale"`
 }
 
-const reservationLocationColumns = `code, name, address, max_guests, booking_mode, is_open, pickup_open,
+const reservationLocationColumns = `code, name, address, max_guests, booking_mode, is_open,
 	seat_capacity, slot_step_minutes, duration_minutes, advance_days, version`
 
 func scanReservationLocation(row reservationScanner) (core.ReservationLocation, error) {
 	var location core.ReservationLocation
-	err := row.Scan(&location.Code, &location.Name, &location.Address, &location.MaxGuests, &location.Mode, &location.IsOpen, &location.PickupOpen,
+	err := row.Scan(&location.Code, &location.Name, &location.Address, &location.MaxGuests, &location.Mode, &location.IsOpen,
 		&location.SeatCapacity, &location.StepMinutes, &location.Duration, &location.AdvanceDays, &location.Version)
 	return location, err
-}
-
-func (s *Store) SetPickupLocationOpen(ctx context.Context, sess core.Session, code string, isOpen bool) (core.ReservationLocation, error) {
-	if sess.ActiveRole != core.RoleAdmin {
-		return core.ReservationLocation{}, core.ErrForbidden
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return core.ReservationLocation{}, err
-	}
-	defer rollback(ctx, tx)
-	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code=$1 FOR UPDATE`, code))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return core.ReservationLocation{}, core.ErrInvalidInput
-	}
-	if err != nil {
-		return core.ReservationLocation{}, err
-	}
-	if location.PickupOpen != isOpen {
-		if _, err := tx.Exec(ctx, `UPDATE reservation_locations SET pickup_open=$2, version=version+1, updated_at=now() WHERE code=$1`, code, isOpen); err != nil {
-			return core.ReservationLocation{}, err
-		}
-		if err := s.insertAuditTx(ctx, tx, sess, "pickup_location.update", "reservation_location", nil, "", map[string]any{"code": code, "pickup_open": location.PickupOpen}, map[string]any{"code": code, "pickup_open": isOpen}); err != nil {
-			return core.ReservationLocation{}, err
-		}
-		location.PickupOpen = isOpen
-		location.Version++
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return core.ReservationLocation{}, err
-	}
-	return location, nil
 }
 
 type reservationOccupied struct {
@@ -82,10 +50,6 @@ func (s *Store) ReservationLocations(ctx context.Context, sess core.Session) ([]
 	if sess.ActiveRole != core.RoleClient && sess.ActiveRole != core.RoleAdmin {
 		return nil, core.ErrForbidden
 	}
-	return s.Locations(ctx)
-}
-
-func (s *Store) Locations(ctx context.Context) ([]core.ReservationLocation, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+reservationLocationColumns+`
 		FROM reservation_locations ORDER BY CASE code WHEN 'telep' THEN 0 ELSE 1 END, code`)
 	if err != nil {
