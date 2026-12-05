@@ -1087,7 +1087,7 @@ func (s *Store) MenuWithRevision(ctx context.Context, locale string) (int64, []c
 		SELECT s.menu_revision, COALESCE(c.id::text, ''), COALESCE(c.title_ru, ''), COALESCE(c.title_sr, ''),
 			COALESCE(c.title_en, ''), COALESCE(c.sort_order, 0)
 		FROM app_settings s
-		LEFT JOIN categories c ON c.visible=true AND c.archived=false
+		LEFT JOIN categories c ON c.visible=true AND c.archived=false AND c.location_code='telep'
 		WHERE s.id=true
 		ORDER BY c.sort_order NULLS LAST, c.title_ru NULLS LAST
 	`)
@@ -1127,7 +1127,7 @@ func (s *Store) MenuWithRevision(ctx context.Context, locale string) (int64, []c
 			COALESCE(mm.display_width, 0), COALESCE(mm.display_height, 0)
 		FROM menu_items mi
 		LEFT JOIN menu_media mm ON mm.display_path=mi.photo_path
-		WHERE mi.visible=true AND mi.archived=false
+		WHERE mi.visible=true AND mi.archived=false AND mi.category_id IN (SELECT id FROM categories WHERE location_code='telep')
 		ORDER BY CASE WHEN mi.discount_percent > 0 THEN 0 ELSE 1 END, mi.sort_order, mi.title_ru
 	`)
 	if err != nil {
@@ -1178,6 +1178,7 @@ func (s *Store) AdminCategories(ctx context.Context, sess core.Session) ([]core.
 			COUNT(mi.id)::int AS item_count, c.version, c.created_at, c.updated_at
 		FROM categories c
 		LEFT JOIN menu_items mi ON mi.category_id=c.id AND mi.archived=false
+		WHERE c.location_code='telep'
 		GROUP BY c.id
 		ORDER BY c.archived, c.sort_order, c.title_ru
 	`)
@@ -1210,6 +1211,7 @@ func (s *Store) AdminMenuItems(ctx context.Context, sess core.Session) ([]core.A
 			COALESCE(mm.display_width, 0), COALESCE(mm.display_height, 0)
 		FROM menu_items mi
 		LEFT JOIN menu_media mm ON mm.display_path=mi.photo_path
+		WHERE mi.category_id IN (SELECT id FROM categories WHERE location_code='telep')
 		ORDER BY mi.archived, mi.sort_order, mi.title_ru
 	`)
 	if err != nil {
@@ -1775,7 +1777,7 @@ func (s *Store) CalculateForFulfillmentTiming(ctx context.Context, sess core.Ses
 			SELECT mi.id, mi.title_ru, mi.discounted_price_minor, mi.version, mi.min_quantity
 			FROM menu_items mi
 			JOIN categories c ON c.id=mi.category_id
-			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false
+			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false AND c.location_code='telep'
 	`, ids)
 	if err != nil {
 		return core.Calculation{}, err
@@ -1944,7 +1946,7 @@ func (s *Store) calculateItems(ctx context.Context, userID uuid.UUID, input []co
 			SELECT mi.id, mi.title_ru, mi.discounted_price_minor, mi.version, mi.min_quantity
 			FROM menu_items mi
 			JOIN categories c ON c.id=mi.category_id
-			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false
+			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false AND c.location_code='telep'
 	`, ids)
 	if err != nil {
 		return core.Calculation{}, err
@@ -2059,6 +2061,7 @@ func (s *Store) revalidateCalculationTx(ctx context.Context, tx pgx.Tx, items []
 			AND mi.archived=false
 			AND c.visible=true
 			AND c.archived=false
+			AND c.location_code='telep'
 	`, ids)
 	if err != nil {
 		return nil, 0, 0, 0, "", err
@@ -2186,6 +2189,7 @@ func (s *Store) revalidateAdditionCalculationTx(ctx context.Context, tx pgx.Tx, 
 			AND mi.archived=false
 			AND c.visible=true
 			AND c.archived=false
+			AND c.location_code='telep'
 	`, ids)
 	if err != nil {
 		return nil, 0, "", err
