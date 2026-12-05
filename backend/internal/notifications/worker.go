@@ -700,15 +700,15 @@ func (w *Worker) staffTarget(ctx context.Context, role string) (int64, error) {
 
 func (w *Worker) kitchenText(ctx context.Context, orderID uuid.UUID, template string) (string, error) {
 	var publicNumber, total int
-	var paymentMethod, comment, fulfillmentType, pickupTime, username string
+	var paymentMethod, comment, fulfillmentType, pickupTime, username, pickupLocation string
 	err := w.pool.QueryRow(ctx, `
 		SELECT o.public_number, o.total_minor, o.payment_method, o.customer_comment, o.fulfillment_type,
 			COALESCE(u.username, ''),
-			COALESCE(to_char(pickup_at AT TIME ZONE 'Europe/Belgrade', 'HH24:MI'), '')
+			COALESCE(to_char(pickup_at AT TIME ZONE 'Europe/Belgrade', 'HH24:MI'), ''), o.pickup_location_code
 		FROM orders o
 		JOIN users u ON u.id=o.client_user_id
 		WHERE o.id=$1
-	`, orderID).Scan(&publicNumber, &total, &paymentMethod, &comment, &fulfillmentType, &username, &pickupTime)
+	`, orderID).Scan(&publicNumber, &total, &paymentMethod, &comment, &fulfillmentType, &username, &pickupTime, &pickupLocation)
 	if err != nil {
 		return "", err
 	}
@@ -720,6 +720,13 @@ func (w *Worker) kitchenText(ctx context.Context, orderID uuid.UUID, template st
 		title,
 		"Тип: " + fulfillmentText(fulfillmentType),
 		fmt.Sprintf("Оплата: %s", paymentText(paymentMethod, total)),
+	}
+	if fulfillmentType == "pickup" {
+		if pickupLocation == "podbara" {
+			lines[1] = "Тип: самовывоз ПОДБАРА"
+		} else {
+			lines[1] = "Тип: самовывоз ТЕЛЕП"
+		}
 	}
 	if label := telegramUsernameLabel(username); label != "" {
 		lines = append(lines, "Клиент: "+label)

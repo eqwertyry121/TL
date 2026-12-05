@@ -47,7 +47,7 @@ type Server struct {
 	menuCache          map[string]menuCacheEntry
 	publicCacheGroup   singleflight.Group
 	loadRuntime        func(context.Context) (core.Runtime, int, error)
-	loadMenuRevision   func(context.Context, string) (int64, []core.Category, error)
+	loadMenuRevision   func(context.Context, string, string) (int64, []core.Category, error)
 	telegramHTTPClient *http.Client
 	publicRateLimiter  *ipRateLimiter
 }
@@ -142,9 +142,6 @@ func New(cfg config.Config, st *store.Store, loggers ...*slog.Logger) *Server {
 	}
 	server := &Server{cfg: cfg, store: st, logger: logger, now: time.Now, menuCache: map[string]menuCacheEntry{}, publicRateLimiter: newIPRateLimiter()}
 	server.loadRuntime = server.runtimePayload
-	server.loadMenuRevision = func(ctx context.Context, locale string) (int64, []core.Category, error) {
-		return server.store.MenuWithRevision(ctx, locale)
-	}
 	server.telegramHTTPClient = newTelegramHTTPClient()
 	return server
 }
@@ -193,6 +190,7 @@ func (s *Server) Routes() http.Handler {
 		r.Get("/version", s.version)
 		r.Get("/runtime", s.runtime)
 		r.Get("/menu", s.menu)
+		r.Get("/locations", s.locations)
 		r.Get("/bootstrap/public", s.publicBootstrap)
 		r.Post("/bootstrap/client", s.clientBootstrap)
 		r.Post("/bootstrap/staff", s.staffBootstrap)
@@ -242,6 +240,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/admin/reservations", s.adminCreateReservation)
 			r.Put("/admin/reservations/{id}", s.adminUpdateReservation)
 			r.Put("/admin/reservation-locations/{code}", s.adminSetReservationLocation)
+			r.Put("/admin/pickup-locations/{code}", s.adminSetPickupLocation)
 			r.Get("/admin/reservation-locations/{code}/settings", s.adminReservationSettings)
 			r.Put("/admin/reservation-locations/{code}/settings", s.adminUpdateReservationSettings)
 			r.Post("/admin/reservation-tables", s.adminCreateReservationTable)
@@ -430,7 +429,7 @@ func (s *Server) runtimePayload(ctx context.Context) (core.Runtime, int, error) 
 }
 
 func (s *Server) menu(w http.ResponseWriter, r *http.Request) {
-	payload, err := s.cachedMenuPayload(r.Context(), r.URL.Query().Get("locale"))
+	payload, err := s.cachedMenuPayload(r.Context(), r.URL.Query().Get("locale"), r.URL.Query().Get("location"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -443,12 +442,12 @@ func (s *Server) menu(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) publicBootstrap(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	runtime, menu, err := s.publicBootstrapPayload(r.Context(), locale)
+	runtime, menu, err := s.publicBootstrapPayload(r.Context(), locale, r.URL.Query().Get("location"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	etag := bootstrapETag(locale, runtime.revision, menu.revision, runtime.etag)
+	etag := bootstrapETag(locale, runtime.revision, menu.revision, runtime.etag, menu.etag)
 	writeConditionalJSONWithETag(w, r, http.StatusOK, map[string]any{
 		"runtime":          runtime.runtime,
 		"runtime_revision": runtime.revision,
@@ -461,12 +460,13 @@ func (s *Server) clientBootstrap(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Locale   string `json:"locale"`
 		InitData string `json:"init_data"`
+		Location string `json:"location_code"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	runtime, menu, err := s.publicBootstrapPayload(r.Context(), req.Locale)
+	runtime, menu, err := s.publicBootstrapPayload(r.Context(), req.Locale, req.Location)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -784,12 +784,12 @@ func metricValue(value *float64) any {
 	return *value
 }
 
-func (s *Server) publicBootstrapPayload(ctx context.Context, locale string) (runtimeCacheEntry, menuCacheEntry, error) {
+func (s *Server) publicBootstrapPayload(ctx context.Context, locale, location string) (runtimeCacheEntry, menuCacheEntry, error) {
 	runtime, err := s.cachedRuntimePayload(ctx)
 	if err != nil {
 		return runtimeCacheEntry{}, menuCacheEntry{}, err
 	}
-	menu, err := s.cachedMenuPayload(ctx, locale)
+	menu, err := s.cachedMenuPayload(ctx, locale, location)
 	if err != nil {
 		return runtimeCacheEntry{}, menuCacheEntry{}, err
 	}
@@ -833,8 +833,13 @@ func (s *Server) cachedRuntimePayload(ctx context.Context) (runtimeCacheEntry, e
 	return value.(runtimeCacheEntry), nil
 }
 
-func (s *Server) cachedMenuPayload(ctx context.Context, locale string) (menuCacheEntry, error) {
-	key := strings.TrimSpace(locale)
+func (s *Server) cachedMenuPayload(ctx context.Context, locale, code string) (menuCacheEntry, error) {
+	location, err := core.MenuLocation(code)
+	if err != nil {
+		return menuCacheEntry{}, err
+	}
+	locale = strings.TrimSpace(locale)
+	key := locale + "-" + location
 	now := s.now()
 	s.publicCacheMu.Lock()
 	if entry, ok := s.menuCache[key]; ok && now.Before(entry.expires) {
@@ -848,11 +853,9 @@ func (s *Server) cachedMenuPayload(ctx context.Context, locale string) (menuCach
 		started := time.Now()
 		loader := s.loadMenuRevision
 		if loader == nil {
-			loader = func(ctx context.Context, locale string) (int64, []core.Category, error) {
-				return s.store.MenuWithRevision(ctx, locale)
-			}
+			loader = s.store.LocationMenuWithRevision
 		}
-		revision, categories, err := loader(ctx, key)
+		revision, categories, err := loader(ctx, locale, location)
 		addServerTiming(ctx, "db", time.Since(started))
 		if err != nil {
 			return nil, err
@@ -1109,13 +1112,14 @@ func (s *Server) calculate(w http.ResponseWriter, r *http.Request) {
 		FulfillmentType     core.FulfillmentType `json:"fulfillment_type"`
 		DeliveryTimeMode    string               `json:"delivery_time_mode"`
 		DeliveryRequestedAt *time.Time           `json:"delivery_requested_at"`
+		Location            string               `json:"menu_location_code"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	calc, err := s.store.CalculateForFulfillmentTiming(r.Context(), mustSession(r), req.Items, req.FulfillmentType,
-		store.DeliveryTimingInput{Mode: req.DeliveryTimeMode, RequestedAt: req.DeliveryRequestedAt}, s.now())
+	calc, err := s.store.CalculateForMenu(r.Context(), mustSession(r), req.Items, req.FulfillmentType,
+		store.DeliveryTimingInput{Mode: req.DeliveryTimeMode, RequestedAt: req.DeliveryRequestedAt}, s.now(), req.Location)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1151,23 +1155,14 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	var req struct {
-		store.CreateOrderInput
-		PickupLocationCode string `json:"pickup_location_code"`
-	}
+	var req store.CreateOrderInput
 	if err := json.Unmarshal(raw, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	// An open checkout from the previous release can still request Podbara.
-	// The single-address backend must not silently send that order to Telep.
-	if location := strings.ToLower(strings.TrimSpace(req.PickupLocationCode)); location != "" && location != "telep" {
-		writeError(w, core.ErrPickupUnavailable)
-		return
-	}
 	session := mustSession(r)
 	req.AllowConcurrentActiveOrders = s.allowsConcurrentDevOrders(session)
-	order, err := s.store.CreateCashOrder(r.Context(), session, req.CreateOrderInput, r.Header.Get("Idempotency-Key"), bodyHash(raw), s.now())
+	order, err := s.store.CreateCashOrder(r.Context(), session, req, r.Header.Get("Idempotency-Key"), bodyHash(raw), s.now())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2735,9 +2730,10 @@ func runtimeETag(revision int, runtime core.Runtime, fallbackTimezone string) st
 	return fmt.Sprintf(`W/"runtime-%d-%s"`, revision, stateKey)
 }
 
-func bootstrapETag(locale string, runtimeRevision int, menuRevision int64, runtimeETagValue string) string {
-	token := strings.Trim(runtimeETagValue, `W/"`)
-	return fmt.Sprintf(`W/"bootstrap-%s-%d-%d-%s"`, etagToken(locale, "ru"), runtimeRevision, menuRevision, etagToken(token, "runtime"))
+func bootstrapETag(locale string, runtimeRevision int, menuRevision int64, runtimeETagValue, menuETagValue string) string {
+	runtimeToken := strings.Trim(runtimeETagValue, `W/"`)
+	menuToken := strings.Trim(menuETagValue, `W/"`)
+	return fmt.Sprintf(`W/"bootstrap-%s-%d-%d-%s-%s"`, etagToken(locale, "ru"), runtimeRevision, menuRevision, etagToken(runtimeToken, "runtime"), etagToken(menuToken, "menu"))
 }
 
 func mediaETag(relativePath string, info os.FileInfo) string {

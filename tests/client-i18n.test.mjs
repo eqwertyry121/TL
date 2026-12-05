@@ -32,7 +32,7 @@ test("delivery closure notice is localized and limited to the home screen when d
   }
 
   const source = await readFile(new URL("../apps/client/src/App.tsx", import.meta.url), "utf8");
-  assert.match(source, /route\.name === "menu" && data\.runtime\?\.delivery_enabled === false[\s\S]*?ui\.deliveryTemporarilyClosed/);
+  assert.match(source, /route\.name === "menu" && location\.code === "telep" && data\.runtime\?\.delivery_enabled === false[\s\S]*?ui\.deliveryTemporarilyClosed/);
 });
 
 test("shared menu portion labels follow the selected locale", () => {

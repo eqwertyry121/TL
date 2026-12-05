@@ -3546,3 +3546,19 @@ body {
   letter-spacing: .06em;
   vertical-align: middle;
 }
+.pickup-location-picker a { color:var(--color-primary); font-weight:700; }
+.pickup-location-picker p { margin:.2rem 0 .45rem; }
+
+.location-entry { width:min(100% - 2rem, 36rem); margin:0 auto; padding:clamp(1.4rem, 6vw, 3rem) 0 2rem; }
+.location-entry h1 { margin:.2rem 0 1rem; line-height:1.05; }
+.location-overview { margin:0 0 1rem; border:1px solid #ddcdbd; background:#faf6ee; border-radius:16px; overflow:hidden; }
+.location-overview img { display:block; width:100%; height:auto; }
+.location-overview figcaption { padding:.25rem .65rem; font-size:.7rem; text-align:right; }
+.location-entry-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.7rem; }
+.location-entry-card { min-width:0; border:1px solid #ddcdbd; background:#faf6ee; border-radius:14px; }
+.location-entry-card button { display:grid; width:100%; gap:.3rem; padding:.85rem .75rem .55rem; text-align:left; border:0; border-radius:14px; background:transparent; color:inherit; }
+.location-entry-card button strong { font-size:1.2rem; }
+.location-entry-card button span { font-size:.85rem; overflow-wrap:anywhere; }
+.location-entry-card a { display:block; padding:.35rem .75rem .8rem; font-size:.8rem; color:var(--color-primary); }
+.current-location { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.4rem .85rem; margin:.4rem auto; width:min(100% - 2rem, 72rem); font-size:.85rem; }
+.current-location button { min-height:2.35rem; padding:.35rem .6rem; border:1px solid #ddcdbd; border-radius:9px; color:var(--color-primary); background:#faf6ee; }

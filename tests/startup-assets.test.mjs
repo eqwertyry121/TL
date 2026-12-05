@@ -56,9 +56,10 @@ test("kitchen fulfillment tabs stay in normal document flow", () => {
 
 test("client root fallback with Telegram initData does not trigger a second document load", () => {
   const source = readSource("apps/client/src/App.tsx");
-  const appBody = sliceBetween(source, "export function App()", "function ClientMiniApp()");
+  const appBody = sliceBetween(source, "export function App()", "function ClientMiniApp(");
 
-  assertIncludes(appBody, "if (rawInitData()) return <ClientMiniApp />;");
+  assertIncludes(appBody, "isPortalPath() && !rawInitData()");
+  assertIncludes(appBody, "if (!location) return <LocationEntry");
   assertNotIncludes(source, "window.location.replace(`/main");
   assertNotIncludes(source, "function TelegramMainRedirect");
 });
@@ -160,9 +161,10 @@ test("client legal pages stay available without Telegram authentication", () => 
   const appSource = readSource("apps/client/src/App.tsx");
   const routeSource = readSource("apps/client/src/route.ts");
   const legalSource = readSource("apps/client/src/legal.tsx");
-  const appBody = sliceBetween(appSource, "export function App()", "function ClientMiniApp()");
+  const appBody = sliceBetween(appSource, "export function App()", "function ClientMiniApp(");
 
-  assertIncludes(appBody, "if (isPublicInformationRoute(entryRoute)) return <ClientMiniApp />;");
+  assertIncludes(appBody, "if (isPublicInformationRoute(entryRoute) && !location)");
+  assertIncludes(appBody, "<PublicInformation route={entryRoute}");
   for (const route of ["terms", "returns", "privacy"]) {
     assertIncludes(routeSource, `if (parts[0] === "${route}")`);
     assertIncludes(legalSource, `route.name === "${route}"`);

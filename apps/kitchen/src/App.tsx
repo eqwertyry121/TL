@@ -584,7 +584,7 @@ function KitchenOrderCard({
         <div className="order-meta-line">
           <CustomerBadge order={order} />
           <i aria-hidden="true">·</i>
-          <span>{pickup ? "Самовывоз" : "Доставка"}</span>
+          <span>{pickup ? (order.pickup_location_code === "podbara" ? "САМОВЫВОЗ ПОДБАРА" : "САМОВЫВОЗ ТЕЛЕП") : "Доставка"}</span>
           <i aria-hidden="true">·</i>
           <span>{compactPaymentText(order)} · {money(order.total_minor)}</span>
         </div>
