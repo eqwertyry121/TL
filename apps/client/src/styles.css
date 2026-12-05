@@ -3559,12 +3559,8 @@ body {
 .location-entry-card > span { display:grid; color:var(--text); }
 .location-entry-card strong { font-size:1.25rem; }
 .location-entry-card span span { color:var(--muted); font-size:.86rem; }
-.location-guide { margin-top:.8rem; color:var(--accent); }
-.location-guide summary { display:flex; align-items:center; gap:.5rem; min-height:3rem; padding:0 .25rem; font-size:.9rem; font-weight:750; cursor:pointer; }
-.location-guide summary svg:last-child { margin-left:auto; }
-.location-overview { margin:.35rem 0 0; }
-.location-overview img { display:block; width:100%; height:auto; }
+.location-overview { margin:1rem 0 0; }
+.location-overview img { display:block; width:100%; height:auto; border-radius:1rem; }
 .location-overview figcaption { font-size:.68rem; text-align:right; }
-.location-map-links a { display:block; padding:.75rem .25rem; text-decoration:underline; }
 .current-location { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.4rem .85rem; margin:.4rem auto; width:min(100% - 2rem, 72rem); font-size:.85rem; }
 .current-location button { min-height:2.35rem; padding:.35rem .6rem; border:1px solid #ddcdbd; border-radius:9px; color:var(--color-primary); background:#faf6ee; }
