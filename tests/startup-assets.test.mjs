@@ -133,7 +133,7 @@ test("client shows combos inline without a separate transition control", () => {
   assertIncludes(menuBody, 'className="combo-savings-inline"');
   assertIncludes(styles, ".combo-strip .link-title");
   assertIncludes(menuBody, "combo-card");
-  assertIncludes(source, 'item.category_id === comboCategoryID');
+  assertIncludes(source, 'isComboCategory(item.category_id)');
   assertNotIncludes(source, 'className="combo-savings-badge"');
   assertIncludes(source, 'className="combo-savings-inline"');
   assertIncludes(source, '"Выгода до 10%"');

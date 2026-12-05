@@ -1,5 +1,5 @@
 import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, MenuLocationCode, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
-import { reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
+import { isComboCategory, reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { startVisiblePolling } from "@tk-delivery/api-client/polling";
@@ -933,7 +933,7 @@ function HomeTab({
 }
 
 type MenuMode = "items" | "categories";
-const comboCategoryID = "66666666-6666-6666-6666-666666666001";
+
 
 function MenuTab({ menu, onAction }: { menu: AdminMenuResponse; onAction: AdminActionRunner }) {
 	const [location, setLocation] = useState<MenuLocationCode>("telep");
@@ -1034,7 +1034,7 @@ function MenuCatalog({ menu, location, onAction }: { menu: AdminMenuResponse; lo
               </button>
             ))}
           </div>
-          {categoryFilter === comboCategoryID && (
+          {isComboCategory(categoryFilter) && (
             <div className="panel attention-card">
               <strong>Настройка комбо</strong>
               <p>Каждая позиция здесь показывается клиенту большой карточкой. Состав укажите в названии и описании; цену, фото, порядок и видимость можно менять как у обычного блюда.</p>

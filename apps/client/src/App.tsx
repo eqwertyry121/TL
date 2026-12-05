@@ -2,7 +2,7 @@ import type { FulfillmentType, MenuItem, Order, OrderSummary, OrderSummaryPage, 
 import { createSingleFlightAuthRetry, isAuthErrorLike } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { startVisiblePolling } from "@tk-delivery/api-client/polling";
-import { reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
+import { isComboCategory, reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -54,7 +54,7 @@ import type { DeliverySlots } from "@tk-delivery/api-client/generated";
 const clientBotMiniAppURL = "https://t.me/TakoLako_main_bot?startapp";
 const devSandbox = import.meta.env.VITE_DEV_SANDBOX === "true";
 const developerTelegramURL = "https://t.me/eqwertyry";
-const comboCategoryID = "66666666-6666-6666-6666-666666666001";
+
 const borjomiMenuItemID = "e487229d-84ed-4bdf-94ad-e6e51f6ec382";
 const recommendedMenuItemIDs = new Set(["44444444-4444-4444-4444-444444444013"]);
 const Terms = lazy(() => import("./legal").then((module) => ({ default: module.Terms })));
@@ -1421,8 +1421,8 @@ function MenuPrice({ item }: { item: MenuItem }) {
 function Menu({ categories, cart, locale, onSetLine }: { categories: AppData["categories"]; cart: CartState; locale: Locale; onSetLine: (item: MenuItem, quantity: number) => void }) {
   const copy = clientCopy(locale);
   const [comboIndex, setComboIndex] = useState(0);
-  const comboCategory = categories.find((category) => category.id === comboCategoryID);
-  const regularCategories = categories.filter((category) => category.id !== comboCategoryID);
+  const comboCategory = categories.find((category) => isComboCategory(category.id));
+  const regularCategories = categories.filter((category) => !isComboCategory(category.id));
   const regularItems = menuDisplayItems(regularCategories);
   const menuTitle = locale === "sr" ? "Meni" : locale === "en" ? "Menu" : "Меню";
   const groups = [
@@ -1571,7 +1571,7 @@ function AddToOrder({
             const startQuantity = alreadyInOrder ? 1 : itemMinQuantity(item);
             const minSelectedQuantity = alreadyInOrder ? 1 : itemMinQuantity(item);
             const { description } = splitRecommendationDescription(item.description);
-            const isCombo = item.category_id === comboCategoryID;
+            const isCombo = isComboCategory(item.category_id);
             return (
               <article className={qty > 0 ? "dish-card in-cart" : "dish-card"} key={item.id}>
                 <DishVisual item={item} visualIndex={visualIndex} locale={locale} />
@@ -1624,7 +1624,7 @@ function Dish({ item, line, locale, onSetLine }: { item?: MenuItem; line?: CartL
   if (!item) return <div className="state">{clientCopy(locale).dishNotFound}</div>;
   const minQuantity = itemMinQuantity(item);
   const { description } = splitRecommendationDescription(item.description);
-  const isCombo = item.category_id === comboCategoryID;
+  const isCombo = isComboCategory(item.category_id);
   return (
     <div className="page narrow dish-page">
       <DishVisual item={item} visualIndex={2} locale={locale} hero />
