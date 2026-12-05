@@ -495,6 +495,10 @@ func (s *Store) SessionByToken(ctx context.Context, token string) (core.Session,
 }
 
 func (s *Store) Settings(ctx context.Context) (core.Settings, error) {
+	return s.SettingsForLocation(ctx, "telep")
+}
+
+func (s *Store) SettingsForLocation(ctx context.Context, location string) (core.Settings, error) {
 	var settings core.Settings
 	err := s.pool.QueryRow(ctx, `
 		SELECT timezone, currency, manual_day_off, day_off_banner, flat_delivery_fee_minor, delivery_minimum_order_minor, delivery_enabled,
@@ -550,17 +554,33 @@ func (s *Store) Settings(ctx context.Context) (core.Settings, error) {
 	if err != nil {
 		return core.Settings{}, err
 	}
-	settings.Schedule, err = s.Schedule(ctx)
+	settings.Schedule, err = s.ScheduleForLocation(ctx, location)
 	return settings, err
 }
 
 func (s *Store) Schedule(ctx context.Context) ([]core.ScheduleDay, error) {
-	rows, err := s.pool.Query(ctx, `
+	return s.ScheduleForLocation(ctx, "telep")
+}
+
+func (s *Store) ScheduleForLocation(ctx context.Context, location string) ([]core.ScheduleDay, error) {
+	return loadBusinessSchedule(ctx, s.pool, location, false)
+}
+
+func loadBusinessSchedule(ctx context.Context, q reservationRowsQueryer, location string, lock bool) ([]core.ScheduleDay, error) {
+	if location == "" {
+		location = "telep"
+	}
+	query := `
 		SELECT day_of_week, closed, to_char(open_time, 'HH24:MI'), to_char(order_cutoff_time, 'HH24:MI'),
 			to_char(close_time, 'HH24:MI'), version
 		FROM restaurant_schedule
+		WHERE location_code=$1
 		ORDER BY day_of_week
-	`)
+	`
+	if lock {
+		query += " FOR SHARE"
+	}
+	rows, err := q.Query(ctx, query, location)
 	if err != nil {
 		return nil, err
 	}
@@ -576,6 +596,9 @@ func (s *Store) Schedule(ctx context.Context) ([]core.ScheduleDay, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if location == "podbara" && len(days) != 7 {
+		return nil, fmt.Errorf("incomplete business schedule for %s", location)
+	}
 	if len(days) == 0 {
 		return core.DefaultSchedule(), nil
 	}
@@ -583,10 +606,18 @@ func (s *Store) Schedule(ctx context.Context) ([]core.ScheduleDay, error) {
 }
 
 func (s *Store) PickupSlots(ctx context.Context, sess core.Session, now time.Time) (core.PickupSlots, error) {
+	return s.PickupSlotsForLocation(ctx, sess, now, "")
+}
+
+func (s *Store) PickupSlotsForLocation(ctx context.Context, sess core.Session, now time.Time, location string) (core.PickupSlots, error) {
 	if sess.ActiveRole != core.RoleClient {
 		return core.PickupSlots{}, core.ErrForbidden
 	}
-	settings, err := s.Settings(ctx)
+	location, err := core.MenuLocation(location)
+	if err != nil {
+		return core.PickupSlots{}, err
+	}
+	settings, err := s.SettingsForLocation(ctx, location)
 	if err != nil {
 		return core.PickupSlots{}, err
 	}
@@ -602,7 +633,7 @@ func (s *Store) PickupSlots(ctx context.Context, sess core.Session, now time.Tim
 		return core.PickupSlots{}, err
 	}
 	localNow := now.In(loc)
-	lastHour, lastMinute, ok := parseClock(settings.PickupLastTime)
+	lastHour, lastMinute, ok := parseClock(pickupLastTime(now, settings, location))
 	if !ok {
 		return core.PickupSlots{}, core.ErrInvalidInput
 	}
@@ -1039,14 +1070,22 @@ func (s *Store) UpdateSettings(ctx context.Context, sess core.Session, input Upd
 }
 
 func (s *Store) UpdateSchedule(ctx context.Context, sess core.Session, input []core.ScheduleDay) ([]core.ScheduleDay, error) {
+	return s.UpdateScheduleForLocation(ctx, sess, input, "")
+}
+
+func (s *Store) UpdateScheduleForLocation(ctx context.Context, sess core.Session, input []core.ScheduleDay, location string) ([]core.ScheduleDay, error) {
 	if sess.ActiveRole != core.RoleAdmin {
 		return nil, core.ErrForbidden
+	}
+	location, err := core.MenuLocation(location)
+	if err != nil {
+		return nil, err
 	}
 	days, err := core.ValidateSchedule(input)
 	if err != nil {
 		return nil, err
 	}
-	before, err := s.Schedule(ctx)
+	before, err := s.ScheduleForLocation(ctx, location)
 	if err != nil {
 		return nil, err
 	}
@@ -1057,13 +1096,13 @@ func (s *Store) UpdateSchedule(ctx context.Context, sess core.Session, input []c
 	defer rollback(ctx, tx)
 	for _, day := range days {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO restaurant_schedule (day_of_week, closed, open_time, order_cutoff_time, close_time)
-			VALUES ($1, $2, $3::time, $4::time, $5::time)
-			ON CONFLICT (day_of_week)
+			INSERT INTO restaurant_schedule (day_of_week, closed, open_time, order_cutoff_time, close_time, location_code)
+			VALUES ($1, $2, $3::time, $4::time, $5::time, $6)
+			ON CONFLICT (location_code, day_of_week)
 			DO UPDATE SET closed=EXCLUDED.closed, open_time=EXCLUDED.open_time,
 				order_cutoff_time=EXCLUDED.order_cutoff_time, close_time=EXCLUDED.close_time,
 				version=restaurant_schedule.version+1, updated_at=now()
-		`, day.DayOfWeek, day.Closed, day.OpenTime, day.OrderCutoffTime, day.CloseTime)
+		`, day.DayOfWeek, day.Closed, day.OpenTime, day.OrderCutoffTime, day.CloseTime, location)
 		if err != nil {
 			return nil, err
 		}
@@ -1071,13 +1110,13 @@ func (s *Store) UpdateSchedule(ctx context.Context, sess core.Session, input []c
 	if err := bumpRuntimeRevisionTx(ctx, tx); err != nil {
 		return nil, err
 	}
-	if err := s.insertAuditTx(ctx, tx, sess, "schedule.update", "restaurant_schedule", nil, "", map[string]any{"schedule": before}, map[string]any{"schedule": days}); err != nil {
+	if err := s.insertAuditTx(ctx, tx, sess, "schedule.update", "restaurant_schedule", nil, "", map[string]any{"schedule": before, "location_code": location}, map[string]any{"schedule": days, "location_code": location}); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.Schedule(ctx)
+	return s.ScheduleForLocation(ctx, location)
 }
 
 func (s *Store) Menu(ctx context.Context, locale string) ([]core.Category, error) {
@@ -1873,35 +1912,30 @@ func (s *Store) CalculateAddition(ctx context.Context, sess core.Session, orderI
 	if sess.ActiveRole != core.RoleClient {
 		return core.Calculation{}, core.ErrForbidden
 	}
-	settings, err := s.Settings(ctx)
-	if err != nil {
-		return core.Calculation{}, err
-	}
-	accept := core.CanAcceptOrder(now, settings)
-	if !accept.OK {
-		if accept.Reason == "manual_day_off" {
-			return core.Calculation{}, core.ErrManualDayOff
-		}
-		return core.Calculation{}, core.ErrRestaurantClosed
-	}
-
 	var status core.FulfillmentStatus
 	var fulfillmentType core.FulfillmentType
 	var paymentMethod core.PaymentMethod
 	var createdAt time.Time
 	var pickupAt, pickupCookAt, kitchenStartedAt sql.NullTime
 	var orderSubtotal, orderDelivery, orderTotal int
-	var orderCurrency string
-	err = s.pool.QueryRow(ctx, `
+	var orderCurrency, location string
+	err := s.pool.QueryRow(ctx, `
 		SELECT fulfillment_status, fulfillment_type, payment_method, created_at, pickup_at, pickup_cook_at, kitchen_started_at,
-			subtotal_minor, delivery_fee_minor, total_minor, currency
+			subtotal_minor, delivery_fee_minor, total_minor, currency, menu_location_code
 		FROM orders
 		WHERE id=$1 AND client_user_id=$2
-	`, orderID, sess.UserID).Scan(&status, &fulfillmentType, &paymentMethod, &createdAt, &pickupAt, &pickupCookAt, &kitchenStartedAt, &orderSubtotal, &orderDelivery, &orderTotal, &orderCurrency)
+	`, orderID, sess.UserID).Scan(&status, &fulfillmentType, &paymentMethod, &createdAt, &pickupAt, &pickupCookAt, &kitchenStartedAt, &orderSubtotal, &orderDelivery, &orderTotal, &orderCurrency, &location)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Calculation{}, core.ErrForbidden
 	}
 	if err != nil {
+		return core.Calculation{}, err
+	}
+	settings, err := s.SettingsForLocation(ctx, location)
+	if err != nil {
+		return core.Calculation{}, err
+	}
+	if err := orderScheduleError(now, settings); err != nil {
 		return core.Calculation{}, err
 	}
 	if status != core.StatusNew || paymentMethod != core.PaymentCash || kitchenStartedAt.Valid {
@@ -2653,16 +2687,16 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if input.PaymentMethod != "" && input.PaymentMethod != core.PaymentCash {
 		return core.Order{}, core.ErrPaymentNotConfirmed
 	}
-	settings, err := s.Settings(ctx)
+	menuLocation, err := core.MenuLocation(input.MenuLocationCode)
 	if err != nil {
 		return core.Order{}, err
 	}
-	accept := core.CanAcceptOrder(now, settings)
-	if !accept.OK {
-		if accept.Reason == "manual_day_off" {
-			return core.Order{}, core.ErrManualDayOff
-		}
-		return core.Order{}, core.ErrRestaurantClosed
+	settings, err := s.SettingsForLocation(ctx, menuLocation)
+	if err != nil {
+		return core.Order{}, err
+	}
+	if err := orderScheduleError(now, settings); err != nil {
+		return core.Order{}, err
 	}
 	if !settings.CashEnabled {
 		return core.Order{}, core.ErrPaymentNotConfirmed
@@ -2678,10 +2712,6 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 		return core.Order{}, core.ErrInvalidInput
 	}
 	fulfillmentType, err := normalizeFulfillmentType(input.FulfillmentType)
-	if err != nil {
-		return core.Order{}, err
-	}
-	menuLocation, err := core.MenuLocation(input.MenuLocationCode)
 	if err != nil {
 		return core.Order{}, err
 	}
@@ -2797,7 +2827,16 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	deliveryTimeMode := "ASAP"
 	deliveryQueueDelayMinutes := 0
 	if fulfillmentType == core.FulfillmentPickup {
-		validated, err := s.validatePickupSlotTx(ctx, tx, *input.PickupAt, settings, now)
+		if pickupLocation == "podbara" {
+			settings.Schedule, err = loadBusinessSchedule(ctx, tx, pickupLocation, true)
+			if err != nil {
+				return core.Order{}, err
+			}
+			if err := orderScheduleError(now, settings); err != nil {
+				return core.Order{}, err
+			}
+		}
+		validated, err := s.validatePickupSlotTx(ctx, tx, *input.PickupAt, settings, now, pickupLocation)
 		if err != nil {
 			return core.Order{}, err
 		}
@@ -3141,7 +3180,25 @@ func deliverySlotLoadTx(ctx context.Context, tx pgx.Tx, slot time.Time, interval
 	return count, err
 }
 
-func (s *Store) validatePickupSlotTx(ctx context.Context, tx pgx.Tx, requested time.Time, settings core.Settings, now time.Time) (time.Time, error) {
+func orderScheduleError(now time.Time, settings core.Settings) error {
+	accept := core.CanAcceptOrder(now, settings)
+	if accept.OK {
+		return nil
+	}
+	if accept.Reason == "manual_day_off" {
+		return core.ErrManualDayOff
+	}
+	return core.ErrRestaurantClosed
+}
+
+func pickupLastTime(now time.Time, settings core.Settings, location string) string {
+	if location == "podbara" {
+		return core.ScheduleDayAt(now, settings).CloseTime
+	}
+	return settings.PickupLastTime
+}
+
+func (s *Store) validatePickupSlotTx(ctx context.Context, tx pgx.Tx, requested time.Time, settings core.Settings, now time.Time, location string) (time.Time, error) {
 	if !settings.PickupEnabled {
 		return time.Time{}, core.ErrPickupUnavailable
 	}
@@ -3156,7 +3213,7 @@ func (s *Store) validatePickupSlotTx(ctx context.Context, tx pgx.Tx, requested t
 	if localRequested.Before(localNow.Add(time.Duration(settings.PickupMinLeadMinutes)*time.Minute)) || localRequested.Minute()%settings.PickupSlotMinutes != 0 {
 		return time.Time{}, core.ErrPickupSlotUnavailable
 	}
-	lastHour, lastMinute, ok := parseClock(settings.PickupLastTime)
+	lastHour, lastMinute, ok := parseClock(pickupLastTime(now, settings, location))
 	if !ok {
 		return time.Time{}, core.ErrInvalidInput
 	}
@@ -4448,14 +4505,6 @@ func (s *Store) AddOrderItems(ctx context.Context, sess core.Session, orderID uu
 	if err != nil {
 		return core.Order{}, err
 	}
-	accept := core.CanAcceptOrder(now, settings)
-	if !accept.OK {
-		if accept.Reason == "manual_day_off" {
-			return core.Order{}, core.ErrManualDayOff
-		}
-		return core.Order{}, core.ErrRestaurantClosed
-	}
-
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return core.Order{}, err
@@ -4478,18 +4527,27 @@ func (s *Store) AddOrderItems(ctx context.Context, sess core.Session, orderID uu
 	var createdAt time.Time
 	var pickupAt, pickupCookAt, kitchenStartedAt sql.NullTime
 	var orderSubtotal, orderTotal int
-	var orderCurrency string
+	var orderCurrency, location string
 	err = tx.QueryRow(ctx, `
 		SELECT fulfillment_status, fulfillment_type, payment_method, version, created_at, pickup_at, pickup_cook_at, kitchen_started_at,
-			subtotal_minor, total_minor, currency
+			subtotal_minor, total_minor, currency, menu_location_code
 		FROM orders
 		WHERE id=$1 AND client_user_id=$2
 		FOR UPDATE
-	`, orderID, sess.UserID).Scan(&status, &fulfillmentType, &paymentMethod, &orderVersion, &createdAt, &pickupAt, &pickupCookAt, &kitchenStartedAt, &orderSubtotal, &orderTotal, &orderCurrency)
+	`, orderID, sess.UserID).Scan(&status, &fulfillmentType, &paymentMethod, &orderVersion, &createdAt, &pickupAt, &pickupCookAt, &kitchenStartedAt, &orderSubtotal, &orderTotal, &orderCurrency, &location)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Order{}, core.ErrForbidden
 	}
 	if err != nil {
+		return core.Order{}, err
+	}
+	if location == "podbara" {
+		settings.Schedule, err = loadBusinessSchedule(ctx, tx, location, true)
+		if err != nil {
+			return core.Order{}, err
+		}
+	}
+	if err := orderScheduleError(now, settings); err != nil {
 		return core.Order{}, err
 	}
 	if status != core.StatusNew || paymentMethod != core.PaymentCash || orderVersion != input.ExpectedVersion || kitchenStartedAt.Valid {
@@ -5191,7 +5249,7 @@ func (s *Store) OrderByID(ctx context.Context, orderID uuid.UUID, includePII boo
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return core.Order{}, err
 	}
-	settings, err := s.Settings(ctx)
+	settings, err := s.SettingsForLocation(ctx, order.MenuLocationCode)
 	if err != nil {
 		return core.Order{}, err
 	}
@@ -5633,22 +5691,29 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 	if err := itemRows.Err(); err != nil {
 		return nil, err
 	}
-	needsSettings := false
-	for index := range orders {
-		if orders[index].FulfillmentStatus == core.StatusNew && orders[index].PaymentMethod == core.PaymentCash && orders[index].LatestAddition == nil {
-			needsSettings = true
-			break
-		}
-	}
 	var settings core.Settings
-	if needsSettings {
-		settings, err = s.Settings(ctx)
-		if err != nil {
-			return nil, err
-		}
-	}
+	var podbaraSchedule []core.ScheduleDay
 	for index := range orders {
-		s.attachAdditionState(&orders[index], settings)
+		order := &orders[index]
+		if order.FulfillmentStatus == core.StatusNew && order.PaymentMethod == core.PaymentCash && order.LatestAddition == nil {
+			if settings.Schedule == nil {
+				settings, err = s.Settings(ctx)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if order.MenuLocationCode == "podbara" && podbaraSchedule == nil {
+				podbaraSchedule, err = s.ScheduleForLocation(ctx, "podbara")
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		orderSettings := settings
+		if order.MenuLocationCode == "podbara" && podbaraSchedule != nil {
+			orderSettings.Schedule = podbaraSchedule
+		}
+		s.attachAdditionState(order, orderSettings)
 	}
 	return orders, nil
 }

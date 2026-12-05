@@ -100,6 +100,9 @@ export function App() {
   const [menu, setMenu] = useState<AdminMenuResponse>({ categories: [], items: [] });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [schedule, setSchedule] = useState<ScheduleDay[]>([]);
+  const [podbaraSchedule, setPodbaraSchedule] = useState<ScheduleDay[]>([]);
+  const [scheduleLocation, setScheduleLocation] = useState<MenuLocationCode>("telep");
+  const [loadingPodbaraSchedule, setLoadingPodbaraSchedule] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
 	const [reservations, setReservations] = useState<Reservation[]>([]);
 	const [reservationLocations, setReservationLocations] = useState<ReservationLocation[]>([]);
@@ -424,10 +427,29 @@ export function App() {
     }
   }
 
-  async function saveSchedule(next: ScheduleDay[]): Promise<ScheduleDay[]> {
+  async function openPodbaraSchedule() {
+    setLoadingPodbaraSchedule(true);
     setError("");
     try {
-      const response = await withAuth((authToken) => api.updateSchedule(authToken, next));
+      const response = await withAuth((authToken) => api.schedule(authToken, "podbara"));
+      setPodbaraSchedule(response.schedule);
+      setScheduleLocation("podbara");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLoadingPodbaraSchedule(false);
+    }
+  }
+
+  async function saveSchedule(next: ScheduleDay[], location: MenuLocationCode): Promise<ScheduleDay[]> {
+    setError("");
+    try {
+      const response = await withAuth((authToken) => api.updateSchedule(authToken, next, location));
+      if (location === "podbara") {
+        setPodbaraSchedule(response.schedule);
+        showToast("График сохранён");
+        return response.schedule;
+      }
       setSchedule(response.schedule);
       try {
         setDashboard(await withAuth((authToken) => api.dashboard(authToken)));
@@ -574,12 +596,20 @@ export function App() {
     if (tab === "menu") return <MenuTab menu={menu} onAction={run} />;
     if (tab === "schedule") {
       return schedule.length && dashboard && settings ? (
-        <ScheduleTab
-          schedule={schedule}
-          runtime={dashboard.runtime}
-          manualDayOff={settings.manual_day_off}
-          onSave={saveSchedule}
-        />
+        <div className="stack">
+          <div className="panel segmented" aria-label="График по точкам">
+            <button type="button" className={scheduleLocation === "telep" ? "active" : ""} aria-pressed={scheduleLocation === "telep"} disabled={loadingPodbaraSchedule} onClick={() => setScheduleLocation("telep")}>Телеп</button>
+            <button type="button" className={scheduleLocation === "podbara" ? "active" : ""} aria-pressed={scheduleLocation === "podbara"} disabled={loadingPodbaraSchedule} onClick={() => void openPodbaraSchedule()}>{loadingPodbaraSchedule ? "Загружаем…" : "Подбара"}</button>
+          </div>
+          <ScheduleTab
+            key={scheduleLocation}
+            location={scheduleLocation}
+            schedule={scheduleLocation === "podbara" ? podbaraSchedule : schedule}
+            runtime={dashboard.runtime}
+            manualDayOff={settings.manual_day_off}
+            onSave={(days) => saveSchedule(days, scheduleLocation)}
+          />
+        </div>
       ) : <SectionSkeleton title="График" />;
     }
     if (tab === "analytics") {
@@ -2066,11 +2096,13 @@ function OrderContactDialog({ dialog, onClose }: { dialog: Extract<OrderDialogSt
 }
 
 function ScheduleTab({
+  location,
   schedule,
   runtime,
   manualDayOff,
   onSave,
 }: {
+  location: MenuLocationCode;
   schedule: ScheduleDay[];
   runtime: AdminDashboard["runtime"];
   manualDayOff: boolean;
@@ -2086,6 +2118,11 @@ function ScheduleTab({
 
   const today = belgradeWeekday(runtime.server_time);
   const scheduleOpen = isScheduleOpenNow(draft, runtime.server_time);
+  const ownSchedule = location === "podbara";
+  const fiscalBlocked = runtime.reason === "fiscal_process_pending";
+  const accepting = ownSchedule ? !manualDayOff && !fiscalBlocked && isScheduleOpenNow(schedule, runtime.server_time) : runtime.accepting_orders;
+  const reason = ownSchedule && !fiscalBlocked ? (accepting ? "open" : "schedule_closed") : runtime.reason;
+  const template = ownSchedule ? { ...quickSchedule, order_cutoff_time: "22:00" } : quickSchedule;
   const validationError = scheduleValidationError(draft);
   const dirty = scheduleFingerprint(draft) !== scheduleFingerprint(schedule);
 
@@ -2127,11 +2164,11 @@ function ScheduleTab({
 
   return (
     <section className="stack">
-      <div className={`panel schedule-live-status ${runtime.accepting_orders ? "is-open" : "is-blocked"}`}>
+      <div className={`panel schedule-live-status ${accepting ? "is-open" : "is-blocked"}`}>
         <div className="schedule-live-copy">
           <span className="eyebrow">Сейчас · Нови-Сад</span>
-          <h2>{runtime.accepting_orders ? "Заказы принимаются" : "Заказы не принимаются"}</h2>
-          <p>{scheduleRuntimeExplanation(runtime.reason, manualDayOff, scheduleOpen)}</p>
+          <h2>{accepting ? "Заказы принимаются" : "Заказы не принимаются"}</h2>
+          <p>{scheduleRuntimeExplanation(reason, manualDayOff, scheduleOpen)}</p>
         </div>
         <div className="schedule-live-facts">
           <span>По графику</span>
@@ -2172,7 +2209,7 @@ function ScheduleTab({
                 className={`schedule-day-toggle${day.closed ? " is-off" : " is-on"}`}
                 disabled={saving}
                 aria-pressed={!day.closed}
-                onClick={() => void patchDayAndSave(index, { closed: !day.closed, ...(!day.closed ? {} : quickSchedule) })}
+                onClick={() => void patchDayAndSave(index, { closed: !day.closed })}
               >
                 {day.closed ? "Выходной" : "Рабочий"}
               </button>
@@ -2182,7 +2219,7 @@ function ScheduleTab({
                 <label><span>Открытие</span><input type="time" value={day.open_time} onChange={(event) => patchDay(index, { open_time: event.target.value })} /></label>
                 <label><span>Заказы до</span><input type="time" value={day.order_cutoff_time} onChange={(event) => patchDay(index, { order_cutoff_time: event.target.value })} /></label>
                 <label><span>Закрытие</span><input type="time" value={day.close_time} onChange={(event) => patchDay(index, { close_time: event.target.value })} /></label>
-                <button className="schedule-template" disabled={saving} onClick={() => void patchDayAndSave(index, quickSchedule)}>10–21–22</button>
+                <button className="schedule-template" disabled={saving} onClick={() => void patchDayAndSave(index, template)}>{ownSchedule ? "10–22–22" : "10–21–22"}</button>
               </div>
             )}
           </article>

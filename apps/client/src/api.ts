@@ -1,6 +1,6 @@
 import type { AdminCategory, AdminMenuItem, Category, MenuLocationCode, Order, Reservation, ReservationAvailability, RestaurantLocation, Runtime, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
 import { demoCategories, demoRuntime } from "./fixtures";
-import { demoReservationLocations } from "@tk-delivery/api-client/reservation-locations";
+import { demoReservationLocations, loadDemoPodbaraSchedule } from "@tk-delivery/api-client/reservation-locations";
 import { rawInitData, telegramUser } from "./telegram";
 import type { Api, Calculation, CashLocationChallenge, ClientBootstrapData, CreateOrderInput, Locale, Session } from "./types";
 
@@ -46,7 +46,7 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
       }
 
       const [runtime, menu] = await Promise.all([
-        get(`${baseURL}/api/v1/runtime`),
+        get(`${baseURL}/api/v1/runtime?location=${location}`),
         get(`${baseURL}/api/v1/menu?locale=${locale}&location=${location}`),
       ]);
       const fallback = {
@@ -61,11 +61,11 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
       return { ...fallback, session };
     },
     authenticate,
-    runtime: (signal) => get(`${baseURL}/api/v1/runtime`, undefined, signal),
+    runtime: (signal) => get(`${baseURL}/api/v1/runtime?location=${location}`, undefined, signal),
     menu: (locale) => get(`${baseURL}/api/v1/menu?locale=${locale}&location=${location}`),
     calculate: (token, items, fulfillmentType, timing = {}) => post(`${baseURL}/api/v1/orders/calculate`, { items, fulfillment_type: fulfillmentType, menu_location_code: location, ...timing }, token),
     deliverySlots: (token) => get(`${baseURL}/api/v1/delivery/slots`, token),
-    pickupSlots: (token) => get(`${baseURL}/api/v1/pickup/slots`, token),
+    pickupSlots: (token) => get(`${baseURL}/api/v1/pickup/slots?location=${location}`, token),
     calculateAddition: (token, orderId, items) => post(`${baseURL}/api/v1/orders/${orderId}/addition/calculate`, { items }, token),
     contact: (token) => get(`${baseURL}/api/v1/contact`, token),
     createCashLocationChallenge: (token, input) => post(`${baseURL}/api/v1/cash-location/challenges`, input, token),
@@ -119,7 +119,7 @@ function demoApi(location: MenuLocationCode): Api {
     },
     authenticate,
     async runtime() {
-      return { ...loadDemoRuntime(), server_time: new Date().toISOString() };
+      return { ...loadDemoRuntime(location), server_time: new Date().toISOString() };
     },
     async menu() {
       return { categories: loadDemoCategories(location) };
@@ -182,6 +182,7 @@ function demoApi(location: MenuLocationCode): Api {
     },
     async pickupSlots() {
       const settings = loadDemoSettings();
+      if (location === "podbara") settings.schedule = loadDemoPodbaraSchedule();
       if (!settings.pickup_enabled) throw apiError("PICKUP_UNAVAILABLE");
       if (!demoAcceptingState(settings).ok) {
         return { timezone: settings.timezone, date: "", slots: [] };
@@ -189,10 +190,11 @@ function demoApi(location: MenuLocationCode): Api {
       const interval = settings.pickup_slot_minutes || 15;
       const start = new Date(Date.now() + (settings.pickup_min_lead_minutes || 40) * 60 * 1000);
       start.setMinutes(Math.ceil(start.getMinutes() / interval) * interval, 0, 0);
+      const lastTime = location === "podbara" ? settings.schedule?.find((day) => day.day_of_week === zonedNowParts(settings.timezone).dayOfWeek)?.close_time : undefined;
       const slots = Array.from({ length: 12 }, (_, index) => {
         const value = new Date(start.getTime() + index * interval * 60 * 1000);
-        return { pickup_at: value.toISOString(), label: value.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) };
-      });
+        return { pickup_at: value.toISOString(), label: value.toLocaleTimeString("ru-RU", { timeZone: settings.timezone, hour: "2-digit", minute: "2-digit" }) };
+      }).filter((slot) => !lastTime || slot.label <= lastTime);
       return { timezone: settings.timezone, date: start.toISOString().slice(0, 10), slots };
     },
 		async productEvents() {},
@@ -253,7 +255,7 @@ function demoApi(location: MenuLocationCode): Api {
       return demoVerifiedLocationChallenge();
     },
     async createOrder(_token, input, idempotencyKey) {
-      const runtime = loadDemoRuntime();
+      const runtime = loadDemoRuntime(location);
       if (!runtime.accepting_orders) {
         throw apiError(runtime.reason === "manual_day_off" ? "MANUAL_DAY_OFF" : "RESTAURANT_CLOSED");
       }
@@ -543,8 +545,9 @@ function menuLookup(categories: Category[]) {
   return new Map(categories.flatMap((category) => category.items.map((item) => [item.id, item])));
 }
 
-function loadDemoRuntime(): Runtime {
+function loadDemoRuntime(location: MenuLocationCode = "telep"): Runtime {
   const settings = loadDemoSettings();
+  if (location === "podbara") settings.schedule = loadDemoPodbaraSchedule();
   const accepting = demoAcceptingState(settings);
   const schedule = settings.schedule?.length === 7 ? settings.schedule : defaultSchedule();
   const today = schedule.find((day) => day.day_of_week === zonedNowParts(settings.timezone).dayOfWeek);
@@ -558,7 +561,7 @@ function loadDemoRuntime(): Runtime {
     day_off_banner: settings.day_off_banner,
     flat_delivery_fee_minor: 0,
     delivery_minimum_order_minor: settings.delivery_minimum_order_minor,
-    delivery_enabled: settings.delivery_enabled,
+    delivery_enabled: location === "telep" && settings.delivery_enabled,
     support_text: "@Tako_Lako_N",
     enabled_payments: [
       ...(settings.cash_enabled ? ["cash" as const] : []),
@@ -571,7 +574,7 @@ function loadDemoRuntime(): Runtime {
     pickup_map_url: settings.pickup_map_url,
     pickup_min_lead_minutes: settings.pickup_min_lead_minutes,
     pickup_slot_minutes: settings.pickup_slot_minutes,
-    pickup_last_time: settings.pickup_last_time,
+    pickup_last_time: (location === "podbara" && today?.close_time) || settings.pickup_last_time,
     delivery_timing_enabled: settings.delivery_timing_enabled,
     delivery_min_lead_minutes: settings.delivery_min_lead_minutes,
     delivery_slot_minutes: settings.delivery_slot_minutes,

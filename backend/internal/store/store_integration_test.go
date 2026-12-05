@@ -1549,6 +1549,53 @@ func TestCourierDeliveryStateIsIdempotentAndDoesNotNotify(t *testing.T) {
 	}
 }
 
+func TestPodbaraScheduleControlsPickupIndependently(t *testing.T) {
+	ctx := context.Background()
+	st, pool := newIntegrationStore(t, ctx)
+	defer pool.Close()
+	admin := bootstrapOwnerSession(t, ctx, st)
+	client := clientSession(t, ctx, st, 7000000203)
+	belgrade, err := time.LoadLocation("Europe/Belgrade")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.December, 5, 21, 0, 0, 0, belgrade)
+	days := core.DefaultSchedule()
+	for i := range days {
+		days[i].OrderCutoffTime = "22:00"
+	}
+	if _, err := st.UpdateScheduleForLocation(ctx, client, days, "podbara"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("client can change schedule: %v", err)
+	}
+	telep, err := st.Schedule(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateScheduleForLocation(ctx, admin, days, "podbara"); err != nil {
+		t.Fatal(err)
+	}
+	stillTelep, err := st.Schedule(ctx)
+	if err != nil || !slices.Equal(telep, stillTelep) {
+		t.Fatalf("updating Podbara changed Telep: %+v, %v", stillTelep, err)
+	}
+	slots, err := st.PickupSlotsForLocation(ctx, client, now, "podbara")
+	if err != nil || len(slots.Slots) == 0 || slots.Slots[len(slots.Slots)-1].Label != "22:00" {
+		t.Fatalf("Podbara must offer pickup through 22:00: %+v, %v", slots, err)
+	}
+	afterClose, err := st.PickupSlotsForLocation(ctx, client, now.Add(time.Hour), "podbara")
+	if err != nil || len(afterClose.Slots) != 0 {
+		t.Fatalf("closed Podbara offered pickup: %+v, %v", afterClose, err)
+	}
+	days[int(now.Weekday())].Closed = true
+	if _, err := st.UpdateScheduleForLocation(ctx, admin, days, "podbara"); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := st.PickupSlotsForLocation(ctx, client, now, "podbara")
+	if err != nil || len(closed.Slots) != 0 {
+		t.Fatalf("Podbara offered pickup on its day off: %+v, %v", closed, err)
+	}
+}
+
 func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)

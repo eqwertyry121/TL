@@ -7,6 +7,7 @@ import type {
   AdminOrderCounts,
   AuditEntry,
   AuditLogResponse,
+  MenuLocationCode,
   Order,
   OrderSummary,
 	Reservation,
@@ -20,7 +21,7 @@ import type {
   Settings,
   StaffMember,
 } from "@tk-delivery/api-client/generated";
-import { demoReservationLocations, setDemoReservationLocation, setDemoPickupLocation } from "@tk-delivery/api-client/reservation-locations";
+import { demoReservationLocations, loadDemoPodbaraSchedule, saveDemoPodbaraSchedule, setDemoReservationLocation, setDemoPickupLocation } from "@tk-delivery/api-client/reservation-locations";
 
 const demoOrdersKey = "tk-client-demo-orders-v1";
 const demoMenuKey = "tk-admin-demo-menu-v6";
@@ -215,8 +216,8 @@ export interface AdminApi {
   settings(token: string, signal?: AbortSignal): Promise<Settings>;
   updateSettings(token: string, input: SettingsInput): Promise<Settings>;
   setManualDayOff(token: string, enabled: boolean): Promise<Settings>;
-  schedule(token: string): Promise<{ schedule: ScheduleDay[] }>;
-  updateSchedule(token: string, schedule: ScheduleDay[]): Promise<{ schedule: ScheduleDay[] }>;
+  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
+  updateSchedule(token: string, schedule: ScheduleDay[], location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
   orders(token: string, filter?: { status?: string; q?: string; date?: string; limit?: number; offset?: number }, signal?: AbortSignal): Promise<AdminOrdersResponse>;
   order(token: string, id: string): Promise<Order>;
 	reservations(token: string, signal?: AbortSignal): Promise<{ reservations: Reservation[] }>;
@@ -379,8 +380,8 @@ function realApi(baseURL: string, appEnv: string): AdminApi {
     settings: (token, signal) => get(`${baseURL}/api/v1/admin/settings`, token, signal),
     updateSettings: (token, input) => put(`${baseURL}/api/v1/admin/settings`, input, token),
     setManualDayOff: (token, enabled) => put(`${baseURL}/api/v1/admin/settings/manual-day-off`, { enabled }, token),
-    schedule: (token) => get(`${baseURL}/api/v1/admin/schedule`, token),
-    updateSchedule: (token, schedule) => put(`${baseURL}/api/v1/admin/schedule`, { schedule }, token),
+    schedule: (token, location = "telep") => get(`${baseURL}/api/v1/admin/schedule?location=${location}`, token),
+    updateSchedule: (token, schedule, location = "telep") => put(`${baseURL}/api/v1/admin/schedule?location=${location}`, { schedule }, token),
     orders: (token, filter = {}, signal) => fetchAdminOrders(baseURL, token, filter, signal),
     order: (token, id) => get(`${baseURL}/api/v1/admin/orders/${id}`, token),
 		reservations: (token, signal) => get(`${baseURL}/api/v1/admin/reservations?precision=15`, token, signal),
@@ -623,10 +624,15 @@ function demoApi(): AdminApi {
       window.dispatchEvent(new StorageEvent("storage", { key: demoSettingsKey }));
       return after;
     },
-    async schedule() {
-      return { schedule: loadSettings().schedule || defaultSchedule() };
+    async schedule(_token, location) {
+      return { schedule: location === "podbara" ? loadDemoPodbaraSchedule() : loadSettings().schedule || defaultSchedule() };
     },
-    async updateSchedule(_token, schedule) {
+    async updateSchedule(_token, schedule, location) {
+      if (location === "podbara") {
+        const next = schedule.map((day) => ({ ...day, version: (day.version || 1) + 1 }));
+        saveDemoPodbaraSchedule(next);
+        return { schedule: next };
+      }
       const before = loadSettings();
       const after = { ...before, schedule: schedule.map((day) => ({ ...day, version: (day.version || 1) + 1 })), version: before.version + 1 };
       saveSettings(after);

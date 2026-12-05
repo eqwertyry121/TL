@@ -1,7 +1,24 @@
-import type { ReservationLocation } from "./generated";
+import type { ReservationLocation, ScheduleDay } from "./generated";
 
 const demoKey = "tk-demo-reservation-locations-v1";
 const demoPickupKey = "tk-demo-pickup-locations-v1";
+const demoPodbaraScheduleKey = "tk-demo-podbara-schedule-v1";
+
+export function loadDemoPodbaraSchedule(): ScheduleDay[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(demoPodbaraScheduleKey) || "null");
+    if (Array.isArray(saved) && saved.length === 7) return saved;
+  } catch {
+    // Fall back to the demo's weekly hours.
+  }
+  return Array.from({ length: 7 }, (_, day_of_week) => ({
+    day_of_week, closed: false, open_time: "10:00", order_cutoff_time: "22:00", close_time: "22:00", version: 1,
+  }));
+}
+
+export function saveDemoPodbaraSchedule(schedule: ScheduleDay[]) {
+  localStorage.setItem(demoPodbaraScheduleKey, JSON.stringify(schedule));
+}
 
 export function isComboCategory(id: string): boolean {
   return id === "66666666-6666-6666-6666-666666666001" || id === "66666666-6666-6666-6666-666666666002";
