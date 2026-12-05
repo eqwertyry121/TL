@@ -27,6 +27,9 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 	}
 	// Restore the pre-063 schema while retaining a real legacy reservation.
 	_, err = pool.Exec(ctx, `
+		DELETE FROM restaurant_schedule WHERE location_code='podbara';
+		ALTER TABLE restaurant_schedule DROP CONSTRAINT restaurant_schedule_pkey,
+			DROP COLUMN location_code, ADD PRIMARY KEY (day_of_week);
 		DROP TABLE reservation_location_schedule;
 		ALTER TABLE reservations DROP CONSTRAINT reservations_owner_check,
 			DROP CONSTRAINT reservations_minute_check,
@@ -38,7 +41,7 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 			DROP CONSTRAINT reservations_guests_check,
 			ADD CONSTRAINT reservations_guests_check CHECK (guests BETWEEN 1 AND 20);
 		DROP TABLE reservation_locations;
-		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql');
+		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql', '068_location_business_schedule.sql');
 	`)
 	if err != nil {
 		t.Fatal(err)
