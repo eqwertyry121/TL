@@ -7,10 +7,43 @@
     <title>TK Admin</title>
     <link rel="preconnect" href="https://api.takolako.site" crossorigin />
     <link rel="preconnect" href="https://telegram.org" />
+    <style>
+      #admin-startup { box-sizing: border-box; min-height: 100vh; display: grid; align-content: center; justify-items: center; gap: 1rem; padding: 1.5rem; color: #33251a; font: 16px system-ui, sans-serif; text-align: center; }
+      #admin-startup button { font: inherit; padding: .65rem 1rem; }
+      #root:not(:empty) + #admin-startup { display: none; }
+    </style>
+    <script>
+      (function () {
+        function reload() {
+          var url = new URL(location.href);
+          url.searchParams.set("admin_reload", String(Date.now()));
+          location.replace(url.href);
+        }
+        function showFailure() {
+          var root = document.getElementById("root");
+          if (root && root.hasChildNodes()) return;
+          var status = document.getElementById("admin-startup-status");
+          if (status) status.textContent = "Админка не загрузилась.";
+        }
+        window.addEventListener("error", function (event) {
+          if (!event.target || event.target.type !== "module") return;
+          if (!new URL(location.href).searchParams.has("admin_reload")) reload();
+          else showFailure();
+        }, true);
+        document.addEventListener("click", function (event) {
+          if (event.target.id === "admin-startup-retry") reload();
+        });
+        window.setTimeout(showFailure, 10000);
+      }());
+    </script>
     <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
   </head>
   <body>
     <div id="root"></div>
+    <main id="admin-startup">
+      <span id="admin-startup-status" role="status">Открываем админку…</span>
+      <button id="admin-startup-retry" type="button">Обновить</button>
+    </main>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

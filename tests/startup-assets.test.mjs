@@ -1,11 +1,39 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 const apps = ["client", "kitchen", "courier", "admin"];
 const telegramSdkURL = "https://telegram.org/js/telegram-web-app.js";
 const apiOrigin = "https://api.takolako.site";
 const telegramOrigin = "https://telegram.org";
+
+test("admin retries a missing entry bundle once and keeps Telegram launch data", () => {
+  const html = readSource("apps/admin/index.html");
+  const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  const events = {};
+  const status = { textContent: "Открываем админку…" };
+  const original = "https://takolako.site/testbranch/admin/?v=old#tgWebAppData=test";
+  const location = { href: original, replace(href) { this.href = href; } };
+  runInNewContext(script, {
+    URL, Date, location,
+    window: { addEventListener: (name, handler) => { events[name] = handler; }, setTimeout() {} },
+    document: {
+      addEventListener: (name, handler) => { events[name] = handler; },
+      getElementById: (id) => id === "admin-startup-status" ? status : null,
+    },
+  });
+  events.error({ target: { type: "module" } });
+  const retry = new URL(location.href);
+  assert.equal(retry.pathname, "/testbranch/admin/");
+  assert.equal(retry.searchParams.get("v"), "old");
+  assert.ok(retry.searchParams.has("admin_reload"));
+  assert.equal(retry.hash, "#tgWebAppData=test");
+  events.error({ target: { type: "module" } });
+  assert.equal(location.href, retry.href);
+  assert.equal(status.textContent, "Админка не загрузилась.");
+});
 
 test("app HTML keeps startup network hints and Telegram SDK non-blocking", () => {
   for (const app of apps) {
