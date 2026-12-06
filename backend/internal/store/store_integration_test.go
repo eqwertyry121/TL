@@ -1442,7 +1442,7 @@ func TestKitchenPreparationStateIsIdempotentAndBlocksAdditions(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*)::int FROM notification_jobs WHERE order_id=$1`, order.ID).Scan(&notificationsAfter); err != nil {
 		t.Fatalf("count notifications after preparation: %v", err)
 	}
-	if notificationsAfter != notificationsBefore+1 {
+	if notificationsAfter != notificationsBefore {
 		t.Fatalf("preparation alert count: before=%d after=%d", notificationsBefore, notificationsAfter)
 	}
 	var preparationAlerts int
@@ -1455,8 +1455,8 @@ func TestKitchenPreparationStateIsIdempotentAndBlocksAdditions(t *testing.T) {
 	`, order.ID).Scan(&preparationAlerts); err != nil {
 		t.Fatalf("count preparation owner alerts: %v", err)
 	}
-	if preparationAlerts != 1 {
-		t.Fatalf("preparation owner alerts=%d, want 1", preparationAlerts)
+	if preparationAlerts != 0 {
+		t.Fatalf("preparation owner alerts=%d, want 0", preparationAlerts)
 	}
 
 	reset, err := st.ResetKitchenPreparation(ctx, kitchenSession, order.ID, "idem-preparation-reset", "preparation-reset", started.Version)
@@ -1478,7 +1478,7 @@ func TestKitchenPreparationStateIsIdempotentAndBlocksAdditions(t *testing.T) {
 	}
 }
 
-func TestCourierDeliveryStateIsIdempotentAndDoesNotNotify(t *testing.T) {
+func TestCourierDeliveryStateNotifiesOnce(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
@@ -1534,7 +1534,7 @@ func TestCourierDeliveryStateIsIdempotentAndDoesNotNotify(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*)::int FROM notification_jobs WHERE order_id=$1`, order.ID).Scan(&notificationsAfter); err != nil {
 		t.Fatalf("count notifications after courier state: %v", err)
 	}
-	if notificationsAfter != notificationsBefore {
+	if notificationsAfter != notificationsBefore+1 {
 		t.Fatalf("courier delivery state generated notifications: before=%d after=%d", notificationsBefore, notificationsAfter)
 	}
 	var eventCount int

@@ -246,6 +246,8 @@ paths:
           description: Pickup is disabled or the restaurant is not accepting orders.
   /delivery/slots:
     get:
+      parameters:
+        - $ref: "#/components/parameters/menuLocation"
       responses:
         "200":
           description: Current-day approximate delivery preparation slots and nearest ASAP target. Does not expose order counts or customer data.
@@ -695,6 +697,32 @@ paths:
       responses:
         "200":
           description: Safe admin settings updated; delivery_enabled is optional for older admin clients.
+  /admin/fulfillment-health:
+    get:
+      responses:
+        "200":
+          description: Aggregate outstanding overdue pickups, late marks and cancellations by restaurant and fulfillment type.
+  /admin/delivery-location:
+    get:
+      parameters:
+        - $ref: "#/components/parameters/menuLocation"
+      responses:
+        "200":
+          description: Effective delivery settings for the requested location.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryLocationSettings"
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeliveryLocationSettings"
+      responses:
+        "200":
+          description: Delivery settings saved for the specified location.
   /admin/schedule:
     get:
       parameters:
@@ -711,6 +739,7 @@ paths:
   /admin/orders:
     get:
       parameters:
+        - $ref: "#/components/parameters/menuLocation"
         - name: status
           in: query
           schema:
@@ -902,6 +931,9 @@ paths:
               type: object
               additionalProperties: false
               properties:
+                location:
+                  type: string
+                  enum: [telep, podbara]
                 status:
                   type: string
                   enum: [ACTIVE, NEW, OUT_FOR_DELIVERY, READY_FOR_PICKUP, READY, DELIVERED, CANCELLED, HISTORY]
@@ -1020,6 +1052,31 @@ components:
       type: http
       scheme: bearer
   schemas:
+    DeliveryLocationSettings:
+      type: object
+      required: [location, enabled, fee_minor, minimum_minor, prep_minutes, open_time, cutoff_time]
+      properties:
+        location:
+          type: string
+          enum: [telep, podbara]
+        enabled:
+          type: boolean
+        fee_minor:
+          type: integer
+          minimum: 0
+        minimum_minor:
+          type: integer
+          minimum: 0
+        prep_minutes:
+          type: integer
+          minimum: 5
+          maximum: 180
+        open_time:
+          type: string
+          example: "10:00"
+        cutoff_time:
+          type: string
+          example: "21:00"
     DeliverySlots:
       type: object
       required: [timezone, date, slots]

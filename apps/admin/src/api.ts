@@ -8,6 +8,7 @@ import type {
   AuditEntry,
   AuditLogResponse,
   MenuLocationCode,
+  DeliveryLocationSettings,
   Order,
   OrderSummary,
 	Reservation,
@@ -190,7 +191,19 @@ export function settingsInputFromSettings(settings: Settings): SettingsInput {
   };
 }
 
+
+export interface FulfillmentHealth {
+  location: MenuLocationCode;
+  fulfillment_type: "pickup" | "delivery";
+  waiting_ready: number;
+  waiting_pickup: number;
+  late_ready: number;
+  late_pickup: number;
+  cancelled: number;
+}
+
 export interface StaffInput {
+  kitchen_locations?: MenuLocationCode[];
   telegram_user_id?: number;
   display_label: string;
   role: StaffRole;
@@ -216,9 +229,12 @@ export interface AdminApi {
   settings(token: string, signal?: AbortSignal): Promise<Settings>;
   updateSettings(token: string, input: SettingsInput): Promise<Settings>;
   setManualDayOff(token: string, enabled: boolean): Promise<Settings>;
+  fulfillmentHealth(token: string): Promise<{ locations: FulfillmentHealth[] }>;
+  deliveryLocation(token: string, code: MenuLocationCode): Promise<DeliveryLocationSettings>;
+  updateDeliveryLocation(token: string, input: DeliveryLocationSettings): Promise<DeliveryLocationSettings>;
   schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
   updateSchedule(token: string, schedule: ScheduleDay[], location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
-  orders(token: string, filter?: { status?: string; q?: string; date?: string; limit?: number; offset?: number }, signal?: AbortSignal): Promise<AdminOrdersResponse>;
+  orders(token: string, filter?: { status?: string; q?: string; date?: string; location?: MenuLocationCode; limit?: number; offset?: number }, signal?: AbortSignal): Promise<AdminOrdersResponse>;
   order(token: string, id: string): Promise<Order>;
 	reservations(token: string, signal?: AbortSignal): Promise<{ reservations: Reservation[] }>;
 	reservationsOnDate(token: string, date: string, signal?: AbortSignal): Promise<{ reservations: Reservation[] }>;
@@ -380,6 +396,9 @@ function realApi(baseURL: string, appEnv: string): AdminApi {
     settings: (token, signal) => get(`${baseURL}/api/v1/admin/settings`, token, signal),
     updateSettings: (token, input) => put(`${baseURL}/api/v1/admin/settings`, input, token),
     setManualDayOff: (token, enabled) => put(`${baseURL}/api/v1/admin/settings/manual-day-off`, { enabled }, token),
+    fulfillmentHealth: (token) => get(`${baseURL}/api/v1/admin/fulfillment-health`, token),
+    deliveryLocation: (token, code) => get(`${baseURL}/api/v1/admin/delivery-location?location=${code}`, token),
+    updateDeliveryLocation: (token, input) => put(`${baseURL}/api/v1/admin/delivery-location`, input, token),
     schedule: (token, location = "telep") => get(`${baseURL}/api/v1/admin/schedule?location=${location}`, token),
     updateSchedule: (token, schedule, location = "telep") => put(`${baseURL}/api/v1/admin/schedule?location=${location}`, { schedule }, token),
     orders: (token, filter = {}, signal) => fetchAdminOrders(baseURL, token, filter, signal),
@@ -624,6 +643,19 @@ function demoApi(): AdminApi {
       window.dispatchEvent(new StorageEvent("storage", { key: demoSettingsKey }));
       return after;
     },
+    async fulfillmentHealth() { return { locations: [] }; },
+    async deliveryLocation(_token, code) {
+      const settings = loadSettings();
+      return loadJSON<DeliveryLocationSettings>("tk-admin-delivery-" + code, {
+        location: code, enabled: code === "telep" && settings.delivery_enabled,
+        fee_minor: settings.flat_delivery_fee_minor, minimum_minor: settings.delivery_minimum_order_minor,
+        prep_minutes: settings.delivery_min_lead_minutes, open_time: "10:00", cutoff_time: "21:00",
+      });
+    },
+    async updateDeliveryLocation(_token, input) {
+      localStorage.setItem("tk-admin-delivery-" + input.location, JSON.stringify(input));
+      return input;
+    },
     async schedule(_token, location) {
       return { schedule: location === "podbara" ? loadDemoPodbaraSchedule() : loadSettings().schedule || defaultSchedule() };
     },
@@ -642,7 +674,7 @@ function demoApi(): AdminApi {
     },
     async orders(_token, filter = {}) {
       const allOrders = loadOrders();
-      const countBase = filterDemoOrders(allOrders, { q: filter.q, date: filter.date });
+      const countBase = filterDemoOrders(allOrders, { q: filter.q, date: filter.date, location: filter.location });
       const orders = filterDemoOrders(allOrders, filter);
       const offset = filter.offset || 0;
       const limit = filter.limit || 20;
@@ -799,6 +831,9 @@ function unconfiguredApi(): AdminApi {
     settings: fail,
     updateSettings: fail,
     setManualDayOff: fail,
+    fulfillmentHealth: fail,
+    deliveryLocation: fail,
+    updateDeliveryLocation: fail,
     schedule: fail,
     updateSchedule: fail,
     orders: fail,
@@ -848,7 +883,7 @@ async function getBlob(url: string, token?: string) {
   return response.blob();
 }
 
-async function fetchAdminOrders(baseURL: string, token: string, filter: { status?: string; q?: string; date?: string; limit?: number; offset?: number }, signal?: AbortSignal): Promise<AdminOrdersResponse> {
+async function fetchAdminOrders(baseURL: string, token: string, filter: { status?: string; q?: string; date?: string; location?: MenuLocationCode; limit?: number; offset?: number }, signal?: AbortSignal): Promise<AdminOrdersResponse> {
   const request = adminOrdersRequest(filter);
   if (!request.q) {
     return get(`${baseURL}/api/v1/admin/orders?${new URLSearchParams(clean(request))}`, token, signal);
@@ -1825,8 +1860,8 @@ function loadOrders(): Order[] {
   return loadJSON<Order[]>(demoOrdersKey, []);
 }
 
-function filterDemoOrders(orders: Order[], filter: { status?: string; q?: string; date?: string }): Order[] {
-  let next = orders;
+function filterDemoOrders(orders: Order[], filter: { status?: string; q?: string; date?: string; location?: MenuLocationCode }): Order[] {
+  let next = filter.location ? orders.filter((order) => (order.menu_location_code || "telep") === filter.location) : orders;
   const status = (filter.status || "").trim().toUpperCase();
   if (status === "ACTIVE") {
     next = next.filter((order) => order.fulfillment_status === "NEW" || order.fulfillment_status === "OUT_FOR_DELIVERY" || order.fulfillment_status === "READY_FOR_PICKUP");
@@ -1934,11 +1969,12 @@ function clean(filter: Record<string, string | number | undefined>): Record<stri
   );
 }
 
-function adminOrdersRequest(filter: { status?: string; q?: string; date?: string; limit?: number; offset?: number }): Record<string, string | number | undefined> {
+function adminOrdersRequest(filter: { status?: string; q?: string; date?: string; location?: MenuLocationCode; limit?: number; offset?: number }): Record<string, string | number | undefined> {
   return {
     status: filter.status,
     q: filter.q,
     date: filter.date,
+    location: filter.location,
     limit: filter.limit || 20,
     offset: filter.offset || 0,
   };
@@ -1955,3 +1991,5 @@ function nowISO(): string {
 function apiError(code: string, status?: number) {
   return Object.assign(new Error(code), { code, status } satisfies Pick<AdminApiError, "code" | "status">);
 }
+
+export type { DeliveryLocationSettings } from "@tk-delivery/api-client/generated";

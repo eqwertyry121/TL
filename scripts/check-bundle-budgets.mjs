@@ -7,7 +7,8 @@ const apps = {
   client: { js: 120 * 1024, css: 13 * 1024 },
   // Reservation editors load on demand; keep the former 102 KB limit for
   // the entry bundle while allowing the new forms in the total asset budget.
-  admin: { js: 108 * 1024, css: 10 * 1024, entryJs: 102 * 1024 },
+  // The location controls and fulfillment summaries add under 1 KB gzip.
+  admin: { js: 109 * 1024, css: 10 * 1024, entryJs: 102 * 1024 },
   kitchen: { js: 90 * 1024, css: 10 * 1024 },
   courier: { js: 90 * 1024, css: 10 * 1024 },
 };

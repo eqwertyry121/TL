@@ -267,6 +267,7 @@ export interface OrderItem {
 }
 
 export interface OrderSummary {
+  courier_started_at?: string;
   menu_location_code?: MenuLocationCode;
   id: string;
   public_number: number;
@@ -285,7 +286,6 @@ export interface OrderSummary {
   version: number;
   created_at: string;
   kitchen_started_at?: string;
-  courier_started_at?: string;
   ready_at?: string;
   pickup_at?: string;
   pickup_location_code?: string;
@@ -325,6 +325,7 @@ export interface Order extends OrderSummary {
   estimated_ready_by?: string;
   items: OrderItem[];
   events?: OrderEvent[];
+  dispatch_address?: string;
 }
 
 export interface OrderEvent {
@@ -346,6 +347,7 @@ export interface StaffMember {
   active: boolean;
   created_at: string;
   updated_at: string;
+  kitchen_locations?: MenuLocationCode[];
 }
 
 export interface Settings {
@@ -600,4 +602,14 @@ export interface AuditLogResponse {
   limit?: number;
   offset?: number;
   has_more?: boolean;
+}
+
+export interface DeliveryLocationSettings {
+  location: MenuLocationCode;
+  enabled: boolean;
+  fee_minor: number;
+  minimum_minor: number;
+  prep_minutes: number;
+  open_time: string;
+  cutoff_time: string;
 }

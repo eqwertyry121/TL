@@ -291,37 +291,24 @@ h1 {
 .kitchen-window-tabs button.active { background:var(--color-primary); color:#fff; }
 .kitchen-window-tabs b { display:inline-grid; place-items:center; min-width:1.65rem; height:1.65rem; margin-left:.35rem; border-radius:999px; background:rgba(255,255,255,.16); }
 
-.preparation-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.45rem;
-  margin-bottom: var(--gap);
-  padding: 0.32rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: rgba(255, 253, 248, 0.94);
-}
 
-.preparation-tabs.has-ready { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.preparation-tabs button { display:flex; align-items:center; justify-content:center; gap:.35rem; min-width:0; min-height:2.8rem; border-radius:calc(var(--radius-md) - .25rem); padding:0 .45rem; background:transparent; color:var(--muted); font-size:clamp(.72rem,2.2vw,.92rem); font-weight:950; white-space:nowrap; }
-.preparation-tabs button.active { background:var(--color-primary); color:#fff; }
-.preparation-tabs b { display:inline-grid; place-items:center; min-width:1.45rem; height:1.45rem; border-radius:999px; background:rgba(107,31,42,.08); color:inherit; font-size:.75rem; }
-.preparation-tabs button.active b { background:rgba(255,255,255,.18); }
 
-.preparation-board { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap); align-items:start; width:100%; margin:0 auto; }
-.preparation-lane { display:none; min-width:0; }
-.preparation-lane.mobile-active { display:block; }
-.lane-title { display:none; }
+
+
+
+
+
+
+
 .lane-list { position:relative; display:grid; min-width:0; gap:.58rem; align-content:start; }
 .lane-empty { display:grid; place-items:center; min-height:5.5rem; border:1px dashed rgba(107,31,42,.18); border-radius:var(--radius-md); color:var(--muted); font-size:.9rem; font-weight:750; }
 
-.swipe-shell { position:relative; min-width:0; border-radius:var(--radius-md); isolation:isolate; }
-.swipe-card { position:relative; z-index:2; min-width:0; }
-.swipe-shell.can-swipe { background:linear-gradient(135deg, rgba(94,107,58,.9), rgba(73,87,40,.98)); }
-.swipe-reveal { position:absolute; inset:0 0 0 auto; z-index:1; display:flex; width:7rem; align-items:center; justify-content:center; gap:.35rem; padding:.5rem; color:#fff; font-size:.75rem; font-weight:950; letter-spacing:.03em; }
-.swipe-reveal b { font-size:1.25rem; }
-.swipe-shell.can-swipe .order-row { cursor:grab; user-select:none; -webkit-user-select:none; }
-.swipe-shell.can-swipe .order-row:active { cursor:grabbing; }
+
+
+
+
+
+
 .order-row.pickup-soon { border-left-color:var(--color-gold); }
 .order-row.pickup-now { border-left-color:var(--color-accent); box-shadow:0 .8rem 1.8rem rgba(185,85,50,.14); }
 .order-row.pickup-ready { border-left-color:var(--color-secondary); }
@@ -330,14 +317,14 @@ h1 {
    Switch to the working two-column board just below that real viewport. */
 @media (min-width: 40rem) {
   .kitchen-window-tabs { position:relative; top:auto; width:min(100%,42rem); margin-inline:auto; }
-  .preparation-tabs { display:none; }
-  .preparation-board { grid-template-columns:repeat(2,minmax(0,1fr)); max-width:var(--page-max); }
-  .preparation-board.has-ready { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .preparation-board.has-ready .lane-ready { grid-column:1 / -1; }
-  .preparation-lane { display:block; min-height:12rem; border:1px solid rgba(107,31,42,.1); border-radius:var(--radius-md); padding:.65rem; background:rgba(255,253,248,.46); }
-  .lane-title { display:flex; align-items:center; justify-content:space-between; margin-bottom:.6rem; padding:.25rem .25rem .5rem; border-bottom:1px solid rgba(107,31,42,.1); }
-  .lane-title h2 { margin:0; color:var(--text); font-size:clamp(.9rem,1.5vw,1.05rem); font-weight:950; letter-spacing:.045em; }
-  .lane-title span { display:grid; place-items:center; min-width:1.8rem; height:1.8rem; border-radius:999px; background:rgba(107,31,42,.09); color:var(--color-primary); font-weight:950; }
+
+.preparation-board { grid-template-columns:repeat(2,minmax(0,1fr)); max-width:var(--page-max); }
+
+.preparation-board.has-ready .lane-ready { grid-column:1 / -1; }
+
+.lane-title { display:flex; align-items:center; justify-content:space-between; margin-bottom:.6rem; padding:.25rem .25rem .5rem; border-bottom:1px solid rgba(107,31,42,.1); }
+
+.lane-title span { display:grid; place-items:center; min-width:1.8rem; height:1.8rem; border-radius:999px; background:rgba(107,31,42,.09); color:var(--color-primary); font-weight:950; }
 }
 
 @media (min-width: 40rem) and (max-width: 57.99rem) {
@@ -374,24 +361,18 @@ h1 {
   .kitchen-window-tabs button { min-height: 2.65rem; font-size: .82rem; }
   .kitchen-window-tabs b { min-width: 1.4rem; height: 1.4rem; margin-left: .2rem; font-size: .72rem; }
 
-  .preparation-lane {
-    min-height: 8rem;
-    padding: .42rem;
-  }
-
-  .lane-title {
+.lane-title {
     margin-bottom: .4rem;
     padding: .12rem .15rem .38rem;
   }
 
-  .lane-title h2 { font-size: .84rem; }
-  .lane-title span { min-width: 1.45rem; height: 1.45rem; font-size: .72rem; }
+.lane-title span { min-width: 1.45rem; height: 1.45rem; font-size: .72rem; }
   .lane-list { gap: .45rem; }
 }
 
 @media (min-width: 75rem) {
-  .preparation-board.has-ready { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .preparation-board.has-ready .lane-ready { grid-column:auto; }
+
+.preparation-board.has-ready .lane-ready { grid-column:auto; }
 }
 
 .card {
@@ -686,18 +667,6 @@ li {
 
 .new-badge,
 .read-badge,
-.progress-badge,
-.fulfillment-chip,
-.payment-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.85rem;
-  border-radius: 999px;
-  padding: 0 0.62rem;
-  font-size: clamp(0.7rem, 1.95vw, 0.82rem);
-  font-weight: 900;
-  white-space: nowrap;
-}
 
 .new-badge {
   background: var(--accent-2);
@@ -707,12 +676,6 @@ li {
 .read-badge {
   background: rgba(94, 107, 58, 0.12);
   color: var(--color-secondary);
-}
-
-.progress-badge {
-  background: rgba(94, 107, 58, 0.16);
-  color: var(--color-secondary);
-  box-shadow: inset 0 0 0 1px rgba(94, 107, 58, 0.22);
 }
 
 .order-side .new-badge,
@@ -1421,15 +1384,7 @@ body::before {
   font-weight: 800;
 }
 
-/* The swipe itself remains GPU-only even in the reduced WebView performance mode. */
-.swipe-card:not(.is-dragging) {
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-}
 
-.swipe-card.is-dragging {
-  transition: none !important;
-  will-change: transform;
-}
 
 /* Compact two-column cards for the 663dp restaurant tablet. Keep these rules
    after the base card styles so column contents can never widen the page. */
@@ -1456,18 +1411,8 @@ body::before {
   .read-badge { display: none; }
 
   .new-badge,
-  .progress-badge,
-  .fulfillment-chip,
-  .payment-chip {
-    min-height: 1.48rem;
-    max-width: 100%;
-    padding-inline: .4rem;
-    overflow: hidden;
-    font-size: .62rem;
-    text-overflow: ellipsis;
-  }
 
-  .row-icon {
+.row-icon {
     min-width: 1.82rem;
     min-height: 1.82rem;
   }
@@ -1508,11 +1453,7 @@ body::before {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .swipe-card {
-    transition: none !important;
-  }
-}
+
 .dev-environment-badge {
   display: inline-flex;
   margin-left: .5rem;
@@ -1526,3 +1467,5 @@ body::before {
   letter-spacing: .06em;
   vertical-align: middle;
 }
+
+.kitchen-window-tabs.location-queue-tabs { position:static; }

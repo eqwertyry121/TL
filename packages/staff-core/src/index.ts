@@ -1,4 +1,4 @@
-import type { Order } from "@tk-delivery/api-client/generated";
+import type { MenuLocationCode, Order } from "@tk-delivery/api-client/generated";
 export { startVisiblePolling } from "@tk-delivery/api-client/polling";
 
 const demoOrdersKey = "tk-client-demo-orders-v1";
@@ -19,15 +19,13 @@ export interface StaffSession {
 
 export interface StaffApi {
   mode: "real" | "demo";
-  bootstrap(role: StaffRole): Promise<{ session: StaffSession; orders: Order[] }>;
+  bootstrap(role: StaffRole): Promise<{ session: StaffSession; orders: Order[]; kitchen_locations?: MenuLocationCode[] }>;
   authenticate(role: StaffRole): Promise<StaffSession>;
-  listKitchenOrders(token: string, signal?: AbortSignal): Promise<{ orders: Order[] }>;
+  listKitchenOrders(token: string, signal?: AbortSignal): Promise<{ orders: Order[]; kitchen_locations?: MenuLocationCode[] }>;
   listCourierOrders(token: string, signal?: AbortSignal): Promise<{ orders: Order[] }>;
   sendCourierETA(token: string, id: string, minutes: number): Promise<{ ok: boolean }>;
   startCourierDelivery(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
   resetCourierDelivery(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
-  startKitchenPreparation(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
-  resetKitchenPreparation(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
   estimateKitchenReady(token: string, id: string, input: { ready_in_minutes?: number; estimated_ready_at?: string; expected_version: number }, idempotencyKey: string): Promise<Order>;
   markReady(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
   markPickupCollected(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
@@ -191,8 +189,6 @@ function realApi(baseURL: string, appEnv: string): StaffApi {
     sendCourierETA: (token, id, minutes) => post(`${baseURL}/api/v1/courier/orders/${id}/eta`, { minutes }, token),
     startCourierDelivery: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/courier/orders/${id}/start`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
     resetCourierDelivery: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/courier/orders/${id}/delivery/reset`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
-    startKitchenPreparation: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/kitchen/orders/${id}/start`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
-    resetKitchenPreparation: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/kitchen/orders/${id}/preparation/reset`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
     estimateKitchenReady: (token, id, input, idempotencyKey) => post(`${baseURL}/api/v1/kitchen/orders/${id}/estimate-ready`, input, token, { "Idempotency-Key": idempotencyKey }),
     markReady: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/kitchen/orders/${id}/ready`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
     markPickupCollected: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/kitchen/orders/${id}/picked-up`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
@@ -231,12 +227,6 @@ function demoApi(role: StaffRole): StaffApi {
     async resetCourierDelivery(_token, id) {
       return updateDemoCourierDelivery(id, false);
     },
-    async startKitchenPreparation(_token, id) {
-      return updateDemoPreparation(id, true);
-    },
-    async resetKitchenPreparation(_token, id) {
-      return updateDemoPreparation(id, false);
-    },
     async estimateKitchenReady(_token, id, input) {
       const orders = loadDemoOrders();
       const order = orders.find((entry) => entry.id === id);
@@ -266,15 +256,13 @@ function unconfiguredApi(): StaffApi {
   };
   return {
     mode: "real",
-    bootstrap: () => fail() as Promise<{ session: StaffSession; orders: Order[] }>,
+    bootstrap: () => fail() as Promise<{ session: StaffSession; orders: Order[]; kitchen_locations?: MenuLocationCode[] }>,
     authenticate: () => fail() as Promise<StaffSession>,
     listKitchenOrders: fail,
     listCourierOrders: fail,
     sendCourierETA: fail,
     startCourierDelivery: fail,
     resetCourierDelivery: fail,
-    startKitchenPreparation: fail,
-    resetKitchenPreparation: fail,
     estimateKitchenReady: fail,
     markReady: fail,
     markPickupCollected: fail,

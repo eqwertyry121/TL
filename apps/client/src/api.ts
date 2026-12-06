@@ -64,7 +64,7 @@ function realApi(baseURL: string, location: MenuLocationCode): Api {
     runtime: (signal) => get(`${baseURL}/api/v1/runtime?location=${location}`, undefined, signal),
     menu: (locale) => get(`${baseURL}/api/v1/menu?locale=${locale}&location=${location}`),
     calculate: (token, items, fulfillmentType, timing = {}) => post(`${baseURL}/api/v1/orders/calculate`, { items, fulfillment_type: fulfillmentType, menu_location_code: location, ...timing }, token),
-    deliverySlots: (token) => get(`${baseURL}/api/v1/delivery/slots`, token),
+    deliverySlots: (token) => get(`${baseURL}/api/v1/delivery/slots?location=${location}`, token),
     pickupSlots: (token) => get(`${baseURL}/api/v1/pickup/slots?location=${location}`, token),
     calculateAddition: (token, orderId, items) => post(`${baseURL}/api/v1/orders/${orderId}/addition/calculate`, { items }, token),
     contact: (token) => get(`${baseURL}/api/v1/contact`, token),

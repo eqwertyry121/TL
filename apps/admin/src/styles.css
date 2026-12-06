@@ -1201,26 +1201,12 @@ p {
 }
 
 .home-status-actions,
-.home-delivery-toggle {
-  display: grid;
-  gap: 0.5rem;
-}
 
 .home-status-actions {
   min-width: 13rem;
 }
 
-.home-delivery-toggle .status-dot-label {
-  text-transform: none;
-}
 
-.home-delivery-toggle .status-dot.is-enabled {
-  background: var(--color-secondary);
-}
-
-.home-delivery-toggle .status-dot.is-disabled {
-  background: var(--color-accent);
-}
 
 .home-status h2,
 .home-section h2,
@@ -2453,11 +2439,8 @@ p {
   }
 
   .home-status-actions > button,
-  .home-delivery-toggle > button {
-    min-height: 2.65rem;
-  }
 
-  .home-section-head {
+.home-section-head {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;

@@ -465,6 +465,7 @@ type VerifiedContact struct {
 }
 
 type Order struct {
+	CourierStartedAt           *time.Time        `json:"courier_started_at,omitempty"`
 	MenuLocationCode           string            `json:"menu_location_code"`
 	ID                         uuid.UUID         `json:"id"`
 	PublicNumber               int               `json:"public_number"`
@@ -487,7 +488,6 @@ type Order struct {
 	Version                    int               `json:"version"`
 	CreatedAt                  time.Time         `json:"created_at"`
 	KitchenStartedAt           *time.Time        `json:"kitchen_started_at,omitempty"`
-	CourierStartedAt           *time.Time        `json:"courier_started_at,omitempty"`
 	ReadyAt                    *time.Time        `json:"ready_at,omitempty"`
 	PickupAt                   *time.Time        `json:"pickup_at,omitempty"`
 	PickupOriginalAt           *time.Time        `json:"pickup_original_at,omitempty"`
@@ -495,6 +495,7 @@ type Order struct {
 	PickupLocationCode         string            `json:"pickup_location_code,omitempty"`
 	PickupAddress              string            `json:"pickup_address,omitempty"`
 	PickupInstructions         string            `json:"pickup_instructions,omitempty"`
+	DispatchAddress            string            `json:"dispatch_address,omitempty"`
 	DeliveryTimeMode           string            `json:"delivery_time_mode,omitempty"`
 	DeliveryRequestedAt        *time.Time        `json:"delivery_requested_at,omitempty"`
 	DeliveryTargetAt           *time.Time        `json:"delivery_target_at,omitempty"`
@@ -516,6 +517,7 @@ type Order struct {
 }
 
 type OrderSummary struct {
+	CourierStartedAt           *time.Time        `json:"courier_started_at,omitempty"`
 	MenuLocationCode           string            `json:"menu_location_code"`
 	ID                         uuid.UUID         `json:"id"`
 	PublicNumber               int               `json:"public_number"`
@@ -583,13 +585,14 @@ type OrderEvent struct {
 }
 
 type StaffMember struct {
-	ID             uuid.UUID `json:"id"`
-	TelegramUserID int64     `json:"telegram_user_id"`
-	DisplayLabel   string    `json:"display_label"`
-	Role           Role      `json:"role"`
-	Active         bool      `json:"active"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID               uuid.UUID `json:"id"`
+	TelegramUserID   int64     `json:"telegram_user_id"`
+	DisplayLabel     string    `json:"display_label"`
+	Role             Role      `json:"role"`
+	Active           bool      `json:"active"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	KitchenLocations []string  `json:"kitchen_locations,omitempty"`
 }
 
 type AdminDashboard struct {

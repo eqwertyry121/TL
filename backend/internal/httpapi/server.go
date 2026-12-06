@@ -271,6 +271,9 @@ func (s *Server) Routes() http.Handler {
 			r.Put("/admin/settings", s.adminUpdateSettings)
 			r.Put("/admin/settings/manual-day-off", s.setManualDayOff)
 			r.Get("/admin/schedule", s.adminSchedule)
+			r.Get("/admin/delivery-location", s.adminDeliveryLocation)
+			r.Put("/admin/delivery-location", s.adminSaveDeliveryLocation)
+			r.Get("/admin/fulfillment-health", s.adminFulfillmentHealth)
 			r.Put("/admin/schedule", s.adminUpdateSchedule)
 			r.Get("/admin/staff", s.adminStaff)
 			r.Post("/admin/staff", s.adminAddStaff)
@@ -397,8 +400,16 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 	now := s.now().UTC()
 	accept := core.CanAcceptOrder(now, settings)
 	scheduleDay := core.ScheduleDayAt(now, settings)
+	deliverySettings, err := s.store.ApplyLocationDeliverySettings(ctx, location, settings)
+	if err != nil {
+		return core.Runtime{}, 0, err
+	}
+	settings.DeliveryEnabled = deliverySettings.DeliveryEnabled && (!accept.OK || core.CanAcceptOrder(now, deliverySettings).OK)
+	settings.FlatDeliveryFeeMinor = deliverySettings.FlatDeliveryFeeMinor
+	settings.DeliveryMinimumOrderMinor = deliverySettings.DeliveryMinimumOrderMinor
+	settings.DeliveryMinLeadMinutes = deliverySettings.DeliveryMinLeadMinutes
+	settings.DeliveryLastTargetTime = deliverySettings.DeliveryLastTargetTime
 	if location == "podbara" {
-		settings.DeliveryEnabled = false
 		settings.PickupLastTime = scheduleDay.CloseTime
 	}
 	payments := []string{}
@@ -441,7 +452,7 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 		PickupMinLeadMinutes:      settings.PickupMinLeadMinutes,
 		PickupSlotMinutes:         settings.PickupSlotMinutes,
 		PickupLastTime:            settings.PickupLastTime,
-		DeliveryTimingEnabled:     settings.DeliveryTimingEnabled,
+		DeliveryTimingEnabled:     true,
 		DeliveryMinLeadMinutes:    settings.DeliveryMinLeadMinutes,
 		DeliverySlotMinutes:       settings.DeliverySlotMinutes,
 		DeliveryLastTargetTime:    settings.DeliveryLastTargetTime,
@@ -554,7 +565,16 @@ func (s *Server) staffBootstrap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": session, "roles": roles, "orders": orders})
+	response := map[string]any{"session": session, "roles": roles, "orders": orders}
+	if req.Role == core.RoleKitchen {
+		locations, err := s.store.KitchenLocations(r.Context(), session)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		response["kitchen_locations"] = locations
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) adminBootstrap(w http.ResponseWriter, r *http.Request) {
@@ -1148,7 +1168,7 @@ func (s *Server) calculate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deliverySlots(w http.ResponseWriter, r *http.Request) {
-	slots, err := s.store.DeliverySlots(r.Context(), mustSession(r), s.now())
+	slots, err := s.store.DeliverySlotsForLocation(r.Context(), mustSession(r), s.now(), r.URL.Query().Get("location"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1273,12 +1293,55 @@ func (s *Server) addOrderItems(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) kitchenOrders(w http.ResponseWriter, r *http.Request) {
-	orders, err := s.store.KitchenOrders(r.Context(), mustSession(r))
+	sess := mustSession(r)
+	orders, err := s.store.KitchenOrders(r.Context(), sess)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeConditionalJSON(w, r, http.StatusOK, map[string]any{"orders": orders}, "private, no-cache, no-store")
+	locations, err := s.store.KitchenLocations(r.Context(), sess)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeConditionalJSON(w, r, http.StatusOK, map[string]any{"orders": orders, "kitchen_locations": locations}, "private, no-cache, no-store")
+}
+
+func (s *Server) adminDeliveryLocation(w http.ResponseWriter, r *http.Request) {
+	if mustSession(r).ActiveRole != core.RoleAdmin {
+		writeError(w, core.ErrForbidden)
+		return
+	}
+	settings, err := s.store.DeliveryLocation(r.Context(), r.URL.Query().Get("location"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) adminFulfillmentHealth(w http.ResponseWriter, r *http.Request) {
+	health, err := s.store.FulfillmentHealth(r.Context(), mustSession(r), s.now())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"locations": health})
+}
+
+func (s *Server) adminSaveDeliveryLocation(w http.ResponseWriter, r *http.Request) {
+	var input store.DeliveryLocationSettings
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, err)
+		return
+	}
+	settings, err := s.store.UpdateDeliveryLocation(r.Context(), mustSession(r), input)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	s.invalidatePublicCache()
+	writeJSON(w, http.StatusOK, settings)
 }
 
 func (s *Server) courierOrders(w http.ResponseWriter, r *http.Request) {
@@ -1322,11 +1385,12 @@ func (s *Server) adminOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.store.AdminOrders(r.Context(), mustSession(r), store.AdminOrderFilter{
-		Status: r.URL.Query().Get("status"),
-		Query:  r.URL.Query().Get("q"),
-		Date:   r.URL.Query().Get("date"),
-		Limit:  limit,
-		Offset: offset,
+		Status:   r.URL.Query().Get("status"),
+		Location: r.URL.Query().Get("location"),
+		Query:    r.URL.Query().Get("q"),
+		Date:     r.URL.Query().Get("date"),
+		Limit:    limit,
+		Offset:   offset,
 	})
 	if err != nil {
 		writeError(w, err)
@@ -1337,22 +1401,24 @@ func (s *Server) adminOrders(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminOrdersSearch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Status string `json:"status"`
-		Query  string `json:"q"`
-		Date   string `json:"date"`
-		Limit  int    `json:"limit"`
-		Offset int    `json:"offset"`
+		Status   string `json:"status"`
+		Location string `json:"location"`
+		Query    string `json:"q"`
+		Date     string `json:"date"`
+		Limit    int    `json:"limit"`
+		Offset   int    `json:"offset"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
 	page, err := s.store.AdminOrders(r.Context(), mustSession(r), store.AdminOrderFilter{
-		Status: req.Status,
-		Query:  req.Query,
-		Date:   req.Date,
-		Limit:  req.Limit,
-		Offset: req.Offset,
+		Status:   req.Status,
+		Location: req.Location,
+		Query:    req.Query,
+		Date:     req.Date,
+		Limit:    req.Limit,
+		Offset:   req.Offset,
 	})
 	if err != nil {
 		writeError(w, err)

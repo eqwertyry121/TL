@@ -1,3 +1,4 @@
+import { FulfillmentLocations } from "./FulfillmentLocations";
 import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, MenuLocationCode, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
 import { isComboCategory, reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
@@ -9,7 +10,6 @@ import {
   createAdminApi,
   isAuthError,
   money,
-  settingsInputFromSettings,
   statusText,
   type AdminBootstrapResponse,
   type AdminMenuResponse,
@@ -61,7 +61,7 @@ type AdminActionOptions = { reload?: boolean; refreshDashboard?: boolean; succes
 type AdminActionRunner = <T>(action: (authToken: string) => Promise<T>, options?: AdminActionOptions) => Promise<T | undefined>;
 type AdminLoadKey = "dashboard" | "menu" | "settings" | "schedule" | "orders" | "reservations" | "reservationLocations" | "analytics" | "audit";
 type OrdersView = "active" | "new" | "ready" | "history";
-type OrderLoadFilter = { status?: string; q?: string; date?: string; limit?: number; offset?: number };
+type OrderLoadFilter = { location?: MenuLocationCode; status?: string; q?: string; date?: string; limit?: number; offset?: number };
 type AdminOrdersPageState = Pick<AdminOrdersResponse, "limit" | "offset" | "has_more" | "counts">;
 type ConfirmDialogState = {
   title: string;
@@ -571,24 +571,18 @@ export function App() {
 		setUpdatingLocation("");
 	}
 
-  async function setDeliveryEnabled(enabled: boolean) {
-    if (!settings) return;
-    await run(
-      (authToken) => api.updateSettings(authToken, { ...settingsInputFromSettings(settings), delivery_enabled: enabled }),
-      { successMessage: enabled ? "Доставка включена" : "Доставка отключена" },
-    );
-  }
-
   function renderActiveTab() {
     if (tab === "home") {
       return dashboard && settings ? (
+        <>
         <HomeTab
           dashboard={dashboard}
           settings={settings}
           onDayOff={setDayOff}
-          onDeliveryEnabled={setDeliveryEnabled}
           onOpenOrders={openOrdersView}
         />
+        <FulfillmentLocations api={api} withAuth={withAuth} />
+        </>
       ) : <SectionSkeleton title="Главная" />;
     }
     if (tab === "orders") return <OrdersTab orders={orders} page={ordersPage} initialView={ordersInitialView} onLoad={loadOrders} onLoadOrder={loadOrderDetail} onAction={run} />;
@@ -878,13 +872,11 @@ function HomeTab({
   dashboard,
   settings,
   onDayOff,
-  onDeliveryEnabled,
   onOpenOrders,
 }: {
   dashboard: AdminDashboard;
   settings: Settings;
   onDayOff(enabled: boolean): Promise<void>;
-  onDeliveryEnabled(enabled: boolean): Promise<void>;
   onOpenOrders(view: OrdersView): void;
 }) {
   const accepting = dashboard.runtime.accepting_orders;
@@ -907,15 +899,7 @@ function HomeTab({
           <button className={settings.manual_day_off ? "primary" : "danger-button"} onClick={() => void onDayOff(!settings.manual_day_off)}>
             {settings.manual_day_off ? "Возобновить приём" : "Остановить приём"}
           </button>
-          <div className="home-delivery-toggle">
-            <span className="status-dot-label">
-              <span className={`status-dot ${settings.delivery_enabled ? "is-enabled" : "is-disabled"}`} />
-              Доставка {settings.delivery_enabled ? "включена" : "отключена"}
-            </span>
-            <button className={settings.delivery_enabled ? "danger-button" : "primary"} onClick={() => void onDeliveryEnabled(!settings.delivery_enabled)}>
-              {settings.delivery_enabled ? "Отключить доставку" : "Включить доставку"}
-            </button>
-          </div>
+
         </div>
       </div>
 
@@ -1533,6 +1517,7 @@ function OrdersTab({
   const [view, setView] = useState<OrdersView>(initialView);
   const [query, setQuery] = useState("");
   const [date, setDate] = useState("");
+  const [location, setLocation] = useState<MenuLocationCode>();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedID, setSelectedID] = useState("");
   const [detail, setDetail] = useState<Order | null>(null);
@@ -1562,9 +1547,9 @@ function OrdersTab({
 
   useEffect(() => {
     return startVisiblePolling(async (signal) => {
-      await onLoadRef.current(ordersLoadFilter(view, query, date, limit, offset), signal);
+      await onLoadRef.current(ordersLoadFilter(view, query, date, limit, offset, location), signal);
     }, 5000);
-  }, [date, limit, offset, query, selectedID, view]);
+  }, [date, limit, location, offset, query, selectedID, view]);
 
   useEffect(() => {
     if (!selectedID) return;
@@ -1588,13 +1573,14 @@ function OrdersTab({
     setSelectedID("");
     setDetail(null);
     setActionMenuID("");
-    await onLoad(ordersLoadFilter(view, query, date, limit, nextOffset));
+    await onLoad(ordersLoadFilter(view, query, date, limit, nextOffset, location));
   }
 
   async function resetFilter() {
     setView("active");
     setQuery("");
     setDate("");
+    setLocation(undefined);
     setFiltersOpen(false);
     setSelectedID("");
     setDetail(null);
@@ -1623,7 +1609,7 @@ function OrdersTab({
       setDetail(result);
       setSelectedID(result.id);
     }
-    await onLoad(ordersLoadFilter(view, query, date, limit, offset));
+    await onLoad(ordersLoadFilter(view, query, date, limit, offset, location));
     setActionMenuID("");
   }
 
@@ -1654,7 +1640,7 @@ function OrdersTab({
                 setView(entry.id);
                 setSelectedID("");
                 setDetail(null);
-                void onLoad(ordersLoadFilter(entry.id, query, date, limit, 0));
+                void onLoad(ordersLoadFilter(entry.id, query, date, limit, 0, location));
               }}
             >
               <span>{entry.label}</span>
@@ -1664,6 +1650,17 @@ function OrdersTab({
         </div>
 
         <div className="order-filter-bar">
+          <select aria-label="Точка заказа" value={location || ""} onChange={(event) => {
+            const next = event.target.value === "telep" || event.target.value === "podbara" ? event.target.value : undefined;
+            setLocation(next);
+            setSelectedID("");
+            setDetail(null);
+            void onLoad(ordersLoadFilter(view, query, date, limit, 0, next));
+          }}>
+            <option value="">Обе точки</option>
+            <option value="telep">Телеп</option>
+            <option value="podbara">Подбара</option>
+          </select>
           <label className="order-search">
             <Search size={17} />
             <input placeholder="№, телефон, @username" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -2251,7 +2248,8 @@ function adminOrderStatusText(order: Order | OrderSummary): string {
 }
 
 function fulfillmentText(order: Order | OrderSummary): string {
-  return order.fulfillment_type === "pickup" ? "Самовывоз" : "Доставка";
+  const method = order.fulfillment_type === "pickup" ? "Самовывоз" : "Доставка";
+  return `${method} · ${reservationLocationName(order.menu_location_code || "telep", "ru")}`;
 }
 
 function pickupDateTime(value: string): string {
@@ -2505,6 +2503,7 @@ function normalizeOrderLoadFilter(filter: OrderLoadFilter, page?: Pick<AdminOrde
     status: filter.status || "ACTIVE",
     q: filter.q?.trim() || undefined,
     date: filter.date || undefined,
+    location: filter.location,
     limit: Math.min(Math.max(Math.trunc(rawLimit || 20), 1), 50),
     offset: Math.max(Math.trunc(rawOffset ?? 0), 0),
   };
@@ -2527,9 +2526,10 @@ function bootstrapOptions(tab: AdminTab, range: AnalyticsRange) {
   };
 }
 
-function ordersLoadFilter(view: OrdersView, query: string, date: string, limit: number, offset: number): OrderLoadFilter {
+function ordersLoadFilter(view: OrdersView, query: string, date: string, limit: number, offset: number, location?: MenuLocationCode): OrderLoadFilter {
   return {
     status: orderViewStatus(view),
+    location,
     q: query.trim() || undefined,
     date: date || undefined,
     limit,
@@ -2568,6 +2568,7 @@ function sameOrderVersions(current: OrderSummary[], incoming: OrderSummary[]): b
 
 function sameOrderFilter(current: OrderLoadFilter, incoming: OrderLoadFilter): boolean {
   return current.status === incoming.status
+    && current.location === incoming.location
     && current.q === incoming.q
     && current.date === incoming.date
     && current.limit === incoming.limit

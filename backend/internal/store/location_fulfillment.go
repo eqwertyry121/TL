@@ -1,0 +1,202 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/eqwertyry121/TL/backend/internal/core"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// DeliveryLocationSettings holds the delivery settings for one restaurant.
+type DeliveryLocationSettings struct {
+	DispatchAddress string `json:"-"`
+	Location        string `json:"location"`
+	Enabled         bool   `json:"enabled"`
+	FeeMinor        int    `json:"fee_minor"`
+	MinimumMinor    int    `json:"minimum_minor"`
+	PrepMinutes     int    `json:"prep_minutes"`
+	OpenTime        string `json:"open_time"`
+	CutoffTime      string `json:"cutoff_time"`
+}
+
+func loadDeliveryLocation(ctx context.Context, q staffQueryer, location string, lock bool) (DeliveryLocationSettings, error) {
+	settings := DeliveryLocationSettings{Location: location}
+	query := `SELECT COALESCE(l.enabled,a.delivery_enabled), COALESCE(l.fee_minor,a.flat_delivery_fee_minor),
+		COALESCE(l.minimum_minor,a.delivery_minimum_order_minor), COALESCE(l.prep_minutes,a.delivery_min_lead_minutes),
+		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address
+		FROM location_delivery_settings l JOIN reservation_locations r ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true`
+	if lock {
+		query += " FOR SHARE OF l,a"
+	}
+	err := q.QueryRow(ctx, query, location).Scan(&settings.Enabled, &settings.FeeMinor,
+		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress)
+	return settings, err
+}
+
+// DeliveryLocation reads the effective settings, including inherited legacy values.
+func (s *Store) DeliveryLocation(ctx context.Context, location string) (DeliveryLocationSettings, error) {
+	location, err := core.MenuLocation(location)
+	if err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	return loadDeliveryLocation(ctx, s.pool, location, false)
+}
+
+// UpdateDeliveryLocation writes settings for a single restaurant and records the change.
+func (s *Store) UpdateDeliveryLocation(ctx context.Context, sess core.Session, input DeliveryLocationSettings) (DeliveryLocationSettings, error) {
+	if sess.ActiveRole != core.RoleAdmin {
+		return DeliveryLocationSettings{}, core.ErrForbidden
+	}
+	location, err := core.MenuLocation(input.Location)
+	_, openErr := time.Parse("15:04", input.OpenTime)
+	_, cutoffErr := time.Parse("15:04", input.CutoffTime)
+	if err != nil || openErr != nil || cutoffErr != nil || len(input.OpenTime) != 5 || len(input.CutoffTime) != 5 || input.OpenTime >= input.CutoffTime ||
+		input.FeeMinor < 0 || input.MinimumMinor < 0 || input.FeeMinor > 10000000 || input.MinimumMinor > 10000000 ||
+		input.PrepMinutes < 5 || input.PrepMinutes > 180 {
+		return DeliveryLocationSettings{}, core.ErrInvalidInput
+	}
+	input.Location = location
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	defer rollback(ctx, tx)
+	// Serialize edits to each location without relying on a browser-side lock.
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "delivery-settings:"+location); err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	before, err := loadDeliveryLocation(ctx, tx, location, false)
+	if err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE location_delivery_settings SET enabled=$2, fee_minor=$3,
+		minimum_minor=$4, prep_minutes=$5, open_time=$6::time, cutoff_time=$7::time WHERE location_code=$1`,
+		location, input.Enabled, input.FeeMinor, input.MinimumMinor, input.PrepMinutes, input.OpenTime, input.CutoffTime); err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	if err := bumpRuntimeRevisionTx(ctx, tx); err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	if err := s.insertAuditTx(ctx, tx, sess, "delivery.settings", "restaurant_location", nil, location,
+		map[string]any{"settings": before}, map[string]any{"settings": input}); err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	return input, tx.Commit(ctx)
+}
+
+func applyDeliveryLocation(settings core.Settings, delivery DeliveryLocationSettings) core.Settings {
+	settings.DeliveryEnabled = delivery.Enabled
+	settings.FlatDeliveryFeeMinor = delivery.FeeMinor
+	settings.DeliveryMinimumOrderMinor = delivery.MinimumMinor
+	settings.DeliveryMinLeadMinutes = delivery.PrepMinutes
+	settings.DeliveryLastTargetTime = min(settings.DeliveryLastTargetTime, delivery.CutoffTime)
+	settings.Schedule = append([]core.ScheduleDay(nil), settings.Schedule...)
+	for i, day := range settings.Schedule {
+		open := max(day.OpenTime, delivery.OpenTime)
+		cutoff := min(day.OrderCutoffTime, delivery.CutoffTime)
+		if open >= cutoff {
+			settings.Schedule[i].Closed = true
+			continue
+		}
+		settings.Schedule[i].OpenTime = open
+		settings.Schedule[i].OrderCutoffTime = cutoff
+	}
+	return settings
+}
+
+// KitchenLocations returns the active assignments for the kitchen session.
+func (s *Store) KitchenLocations(ctx context.Context, sess core.Session) ([]string, error) {
+	if sess.ActiveRole != core.RoleKitchen {
+		return nil, core.ErrForbidden
+	}
+	var locations []string
+	err := s.pool.QueryRow(ctx, `SELECT kitchen_locations FROM staff
+		WHERE telegram_user_id=$1 AND role='KITCHEN' AND active`, sess.TelegramUserID).Scan(&locations)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, core.ErrForbidden
+	}
+	return locations, err
+}
+
+func requireKitchenOrder(ctx context.Context, q staffQueryer, sess core.Session, orderID uuid.UUID) error {
+	var assigned string
+	err := q.QueryRow(ctx, `SELECT o.menu_location_code FROM orders o JOIN staff s
+		ON o.menu_location_code=ANY(s.kitchen_locations) WHERE o.id=$1
+		AND s.telegram_user_id=$2 AND s.role='KITCHEN' AND s.active FOR SHARE OF s`, orderID, sess.TelegramUserID).Scan(&assigned)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return core.ErrForbidden
+	}
+	return err
+}
+
+// FulfillmentHealth summarizes active overdue orders and late marks by location and kind.
+func (s *Store) FulfillmentHealth(ctx context.Context, sess core.Session, now time.Time) ([]map[string]any, error) {
+	if sess.ActiveRole != core.RoleAdmin {
+		return nil, core.ErrForbidden
+	}
+	rows, err := s.pool.Query(ctx, `SELECT o.menu_location_code, o.fulfillment_type,
+		COUNT(*) FILTER (WHERE o.fulfillment_status='NEW' AND o.pickup_at <= $1 - interval '30 minutes')::int,
+		COUNT(*) FILTER (WHERE o.fulfillment_status='READY_FOR_PICKUP' AND o.pickup_at <= $1 - interval '30 minutes')::int,
+		COUNT(*) FILTER (WHERE o.ready_at > o.pickup_at AND o.created_at >= $1 - interval '30 days')::int,
+		COUNT(*) FILTER (WHERE o.delivered_at > o.pickup_at + interval '30 minutes' AND o.created_at >= $1 - interval '30 days')::int,
+		COUNT(*) FILTER (WHERE o.fulfillment_status='CANCELLED' AND o.created_at >= $1 - interval '30 days')::int
+		FROM orders o WHERE o.created_at >= $1 - interval '30 days'
+		OR o.fulfillment_status IN ('NEW','READY_FOR_PICKUP')
+		GROUP BY 1,2 ORDER BY 1,2`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []map[string]any{}
+	for rows.Next() {
+		var location, kind string
+		var waitingReady, waitingPickup, lateReady, latePickup, cancelled int
+		if err := rows.Scan(&location, &kind, &waitingReady, &waitingPickup, &lateReady, &latePickup, &cancelled); err != nil {
+			return nil, err
+		}
+		result = append(result, map[string]any{
+			"location": location, "fulfillment_type": kind,
+			"waiting_ready": waitingReady, "waiting_pickup": waitingPickup,
+			"late_ready": lateReady, "late_pickup": latePickup, "cancelled": cancelled,
+		})
+	}
+	return result, rows.Err()
+}
+
+func validateKitchenLocations(locations []string) bool {
+	if len(locations) < 1 || len(locations) > 2 {
+		return false
+	}
+	for _, location := range locations {
+		if location != "telep" && location != "podbara" {
+			return false
+		}
+	}
+	return len(locations) == 1 || locations[0] != locations[1]
+}
+
+func (s *Store) DeliveryOrderSettings(ctx context.Context, location string) (core.Settings, error) {
+	settings, err := s.SettingsForLocation(ctx, location)
+	if err != nil {
+		return settings, err
+	}
+	return s.ApplyLocationDeliverySettings(ctx, location, settings)
+}
+
+func (s *Store) ApplyLocationDeliverySettings(ctx context.Context, location string, settings core.Settings) (core.Settings, error) {
+	delivery, err := loadDeliveryLocation(ctx, s.pool, location, false)
+	if err != nil {
+		return settings, err
+	}
+	return applyDeliveryLocation(settings, delivery), nil
+}
+
+func pickupCookTime(settings core.Settings, pickupAt, cookAt time.Time) time.Time {
+	if cookAt.IsZero() {
+		return pickupAt.Add(-time.Duration(settings.PickupMinLeadMinutes) * time.Minute)
+	}
+	return cookAt
+}

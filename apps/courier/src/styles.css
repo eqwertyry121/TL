@@ -381,51 +381,9 @@ h1 {
   min-width: 0;
 }
 
-.swipe-shell {
-  position: relative;
-  min-width: 0;
-  overflow: hidden;
-  border-radius: var(--radius-md);
-  background: linear-gradient(115deg, var(--color-secondary), #435027);
-  contain: paint;
-}
 
-.swipe-reveal {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 0.38rem;
-  padding: 0 1rem;
-  color: #fff;
-  font-size: 0.78rem;
-  font-weight: 950;
-  line-height: 1.05;
-  text-align: center;
-  text-transform: uppercase;
-  opacity: 0;
-  will-change: opacity;
-}
 
-.swipe-card {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-  cursor: grab;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
 
-.swipe-card.is-dragging {
-  cursor: grabbing;
-  will-change: transform;
-}
-
-.swipe-shell.is-armed .swipe-reveal {
-  background: rgba(255, 255, 255, 0.08);
-}
 
 .driving-badge {
   display: inline-flex;

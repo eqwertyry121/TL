@@ -1,10 +1,9 @@
-import type { Order, Role } from "@tk-delivery/api-client/generated";
+import type { MenuLocationCode, Order, Role } from "@tk-delivery/api-client/generated";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
 import { clientLabel, createStaffApi, isAuthError, money, openTelegramLink, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
 import { AlertTriangle, Check, ChevronDown, Clock3, MoreVertical, RefreshCw, WifiOff } from "lucide-react";
-import { useDrag } from "@use-gesture/react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
@@ -34,7 +33,8 @@ export function App() {
   const [etaBusy, setEtaBusy] = useState("");
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [activeWindow, setActiveWindow] = useState<"delivery" | "pickup">("delivery");
-  const [activeLane, setActiveLane] = useState<"new" | "in_progress" | "ready">("new");
+  const [location, setLocation] = useState<MenuLocationCode>("telep");
+  const [locations, setLocations] = useState<MenuLocationCode[]>(['telep', 'podbara']);
   const seenIdsRef = useRef(loadSeenOrderIds(kitchenSeenOrdersKey));
   const notifiedIds = useRef(new Set<string>());
   const dueAlertedIds = useRef(new Set<string>());
@@ -50,8 +50,6 @@ export function App() {
   const sortedDeliveryOrders = useMemo(() => [...deliveryOrders].sort((a, b) => new Date(a.delivery_target_at || a.created_at).getTime() - new Date(b.delivery_target_at || b.created_at).getTime() || new Date(a.created_at).getTime() - new Date(b.created_at).getTime()), [deliveryOrders]);
   const sortedPickupOrders = useMemo(() => [...pickupOrders].sort((a, b) => pickupTimestamp(a) - pickupTimestamp(b)), [pickupOrders]);
   const sortedPickupReadyOrders = useMemo(() => [...pickupReadyOrders].sort((a, b) => new Date(a.ready_at || a.created_at).getTime() - new Date(b.ready_at || b.created_at).getTime()), [pickupReadyOrders]);
-  const visibleNewOrders = useMemo(() => (activeWindow === "delivery" ? sortedDeliveryOrders : sortedPickupOrders).filter((order) => !order.kitchen_started_at), [activeWindow, sortedDeliveryOrders, sortedPickupOrders]);
-  const visibleInProgressOrders = useMemo(() => (activeWindow === "delivery" ? sortedDeliveryOrders : sortedPickupOrders).filter((order) => Boolean(order.kitchen_started_at)), [activeWindow, sortedDeliveryOrders, sortedPickupOrders]);
 
   useEffect(() => installPerformanceBeacon("kitchen", () => "orders"), []);
   useEffect(() => {
@@ -104,9 +102,16 @@ export function App() {
     setConfirmDialog(null);
   }
 
+  function applyLocations(next?: MenuLocationCode[]) {
+    if (!next?.length) return;
+    setLocations(next);
+    setLocation((current) => next.includes(current) ? current : next[0]);
+  }
+
   async function refresh(signal?: AbortSignal, authToken = token) {
     try {
       const response = await withAuth((currentToken) => api.listKitchenOrders(currentToken, signal), authToken);
+      applyLocations(response.kitchen_locations);
       const incoming = response.orders.filter((order) => !seenIdsRef.current.has(seenKey(order)) && !notifiedIds.current.has(seenKey(order)));
       response.orders.forEach((order) => notifiedIds.current.add(seenKey(order)));
       incoming.filter((order) => order.fulfillment_type === "pickup" && order.fulfillment_status === "NEW" && pickupCookTimestamp(order) <= Date.now())
@@ -126,6 +131,7 @@ export function App() {
     api.bootstrap("KITCHEN").then((response) => {
       if (stopped) return;
       applySession(response.session);
+      applyLocations(response.kitchen_locations);
       setOrders(response.orders);
       lastUpdatedRef.current = new Date();
     }).catch(() => setOffline(true));
@@ -211,38 +217,6 @@ export function App() {
     }
   }
 
-  async function startPreparation(order: Order) {
-    if (busy === order.id || order.kitchen_started_at || order.fulfillment_status !== "NEW") return;
-    markSeen(order);
-    setBusy(order.id);
-    setActionError("");
-    try {
-      const updated = await withAuth((authToken) => api.startKitchenPreparation(authToken, order.id, `start-${order.id}-${order.version}`, order.version));
-      markSeen(updated);
-      setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
-    } catch (err) {
-      setActionError(staffActionErrorText(err));
-      await refresh();
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function resetPreparation(order: Order) {
-    if (busy === order.id || !order.kitchen_started_at || order.fulfillment_status !== "NEW") return;
-    setBusy(order.id);
-    setActionError("");
-    try {
-      const updated = await withAuth((authToken) => api.resetKitchenPreparation(authToken, order.id, `reset-preparation-${order.id}-${order.version}`, order.version));
-      setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
-    } catch (err) {
-      setActionError(staffActionErrorText(err));
-      await refresh();
-    } finally {
-      setBusy("");
-    }
-  }
-
   async function markPickupCollected(order: Order) {
     const cash = order.payment_method === "cash" && order.payment_status !== "PAID";
     const confirmed = await askConfirm({
@@ -268,7 +242,7 @@ export function App() {
     <div className="app">
       <header className="header">
         <div>
-          <h1>Кухня{devSandbox && <span className="dev-environment-badge">DEV</span>}</h1>
+          <h1>Кухня · {location === "podbara" ? "Подбара" : "Телеп"}{devSandbox && <span className="dev-environment-badge">DEV</span>}</h1>
           <LastUpdatedText valueRef={lastUpdatedRef} empty="Ожидание заказов" prefix="Обновлено" />
         </div>
         <button className="icon" onClick={() => void refresh()} aria-label="Обновить"><RefreshCw size={20} /></button>
@@ -276,108 +250,40 @@ export function App() {
       {offline && <div className="status bad"><WifiOff size={18} /><span>Нет связи с сервером</span></div>}
       {actionError && <div className="status bad"><AlertTriangle size={18} /><span>{actionError}</span></div>}
       {isOwnerTelegramId(telegramUserId) && <OwnerRoleSwitch activeRole="KITCHEN" />}
+      {locations.length > 1 && <nav className="kitchen-window-tabs location-queue-tabs" aria-label="Кухня">
+        {locations.map((code) => <button key={code} aria-pressed={location === code} className={location === code ? "active" : ""} onClick={() => setLocation(code)}>{code === "podbara" ? "ПОДБАРА" : "ТЕЛЕП"}</button>)}
+      </nav>}
       <nav className="kitchen-window-tabs" aria-label="Тип заказов">
-        <button className={activeWindow === "delivery" ? "active" : ""} onClick={() => { setActiveWindow("delivery"); if (activeLane === "ready") setActiveLane("new"); }}>ДОСТАВКА <b>{sortedDeliveryOrders.length}</b></button>
-        <button className={activeWindow === "pickup" ? "active" : ""} onClick={() => setActiveWindow("pickup")}>САМОВЫВОЗ <b>{sortedPickupOrders.length + sortedPickupReadyOrders.length}</b></button>
+        <button className={activeWindow === "delivery" ? "active" : ""} onClick={() => setActiveWindow("delivery")}>ДОСТАВКА <b>{sortedDeliveryOrders.filter((order) => (order.menu_location_code || "telep") === location).length}</b></button>
+        <button className={activeWindow === "pickup" ? "active" : ""} onClick={() => setActiveWindow("pickup")}>САМОВЫВОЗ <b>{[...sortedPickupOrders, ...sortedPickupReadyOrders].filter((order) => (order.menu_location_code || "telep") === location).length}</b></button>
       </nav>
-      <PreparationBoard
-        activeLane={activeLane}
-        busy={busy}
-        etaBusy={etaBusy}
-        inProgressOrders={visibleInProgressOrders}
-        newOrders={visibleNewOrders}
-        onLaneChange={setActiveLane}
-        onMarkReady={markReady}
-        onEstimateReady={estimateReady}
-        onPickupCollected={markPickupCollected}
-        onResetPreparation={resetPreparation}
-        onSeen={markSeen}
-        onStartPreparation={startPreparation}
-        pickup={activeWindow === "pickup"}
-        readyOrders={activeWindow === "pickup" ? sortedPickupReadyOrders : []}
-        seenIds={seenIds}
-      />
+      <main className="lane-list">
+        {(() => {
+          const selected = (activeWindow === "delivery" ? sortedDeliveryOrders : [...sortedPickupOrders, ...sortedPickupReadyOrders])
+            .filter((order) => (order.menu_location_code || "telep") === location);
+          const overdue = selected.filter(isOverduePickup);
+          const current = selected.filter((order) => !isOverduePickup(order));
+          const card = (order: Order) => <KitchenOrderCard key={order.id} order={order} seenIds={seenIds}
+            busy={busy} etaBusy={etaBusy} onSeen={markSeen} onEstimateReady={estimateReady}
+            onPrimary={isPickupReady(order) ? markPickupCollected : markReady} />;
+          return <>
+            {overdue.length > 0 && <section className="lane-list" aria-label="Просроченный самовывоз">
+              <h2>Просроченный самовывоз · {overdue.length}</h2>
+              {overdue.map(card)}
+            </section>}
+            {current.map(card)}
+            {!selected.length && <div className="lane-empty">Нет заказов</div>}
+          </>;
+        })()}
+      </main>
       {confirmDialog && <ConfirmDialog dialog={confirmDialog} onClose={closeConfirm} />}
     </div>
   );
 }
 
-type KitchenLane = "new" | "in_progress" | "ready";
-
-function PreparationBoard({
-  activeLane,
-  busy,
-  etaBusy,
-  inProgressOrders,
-  newOrders,
-  onLaneChange,
-  onMarkReady,
-  onEstimateReady,
-  onPickupCollected,
-  onResetPreparation,
-  onSeen,
-  onStartPreparation,
-  pickup,
-  readyOrders,
-  seenIds,
-}: {
-  activeLane: KitchenLane;
-  busy: string;
-  etaBusy: string;
-  inProgressOrders: Order[];
-  newOrders: Order[];
-  onLaneChange(lane: KitchenLane): void;
-  onMarkReady(order: Order): void;
-  onEstimateReady(order: Order, minutes?: number, estimatedReadyAt?: string): void;
-  onPickupCollected(order: Order): void;
-  onResetPreparation(order: Order): void;
-  onSeen(order: Order): void;
-  onStartPreparation(order: Order): void;
-  pickup: boolean;
-  readyOrders: Order[];
-  seenIds: Set<string>;
-}) {
-  const lanes = [
-    { id: "new" as const, label: "НОВЫЕ", orders: newOrders },
-    { id: "in_progress" as const, label: "В ПРОЦЕССЕ", orders: inProgressOrders },
-    ...(pickup ? [{ id: "ready" as const, label: "ГОТОВЫ", orders: readyOrders }] : []),
-  ];
-  return (
-    <>
-      <nav className={`preparation-tabs${pickup ? " has-ready" : ""}`} aria-label="Состояние приготовления">
-        {lanes.map((lane) => (
-          <button key={lane.id} className={activeLane === lane.id ? "active" : ""} onClick={() => onLaneChange(lane.id)}>
-            {lane.label}<b>{lane.orders.length}</b>
-          </button>
-        ))}
-      </nav>
-      <main className={`preparation-board${pickup ? " has-ready" : ""}`}>
-        {lanes.map((lane) => (
-          <section key={lane.id} className={`preparation-lane lane-${lane.id}${activeLane === lane.id ? " mobile-active" : ""}`}>
-            <header className="lane-title"><h2>{lane.label}</h2><span>{lane.orders.length}</span></header>
-            <div className="lane-list">
-              {lane.orders.map((order) => (
-                  <SwipeableOrderCard
-                    key={order.id}
-                    order={order}
-                    seenIds={seenIds}
-                    busy={busy}
-                    etaBusy={etaBusy}
-                    canStart={lane.id === "new"}
-                    onSeen={onSeen}
-                    onStart={onStartPreparation}
-                    onPrimary={lane.id === "ready" ? onPickupCollected : onMarkReady}
-                    onEstimateReady={onEstimateReady}
-                    onResetPreparation={onResetPreparation}
-                  />
-                ))}
-              {!lane.orders.length && <div className="lane-empty">Нет заказов</div>}
-            </div>
-          </section>
-        ))}
-      </main>
-    </>
-  );
+function isOverduePickup(order: Order) {
+  return order.fulfillment_type === "pickup" && Boolean(order.pickup_at) &&
+    Date.parse(order.pickup_at || "") + 30 * 60_000 <= Date.now();
 }
 
 function ConfirmDialog({ dialog, onClose }: { dialog: ConfirmDialogState; onClose(confirmed: boolean): void }) {
@@ -394,144 +300,6 @@ function ConfirmDialog({ dialog, onClose }: { dialog: ConfirmDialogState; onClos
   );
 }
 
-function SwipeableOrderCard({
-  order,
-  seenIds,
-  busy,
-  etaBusy,
-  canStart,
-  onSeen,
-  onStart,
-  onPrimary,
-  onEstimateReady,
-  onResetPreparation,
-}: {
-  order: Order;
-  seenIds: Set<string>;
-  busy: string;
-  etaBusy: string;
-  canStart: boolean;
-  onSeen(order: Order): void;
-  onStart(order: Order): void;
-  onPrimary(order: Order): void;
-  onEstimateReady(order: Order, minutes?: number, estimatedReadyAt?: string): void;
-  onResetPreparation(order: Order): void;
-}) {
-  const shellRef = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const revealRef = useRef<HTMLDivElement>(null);
-  const commitTimerRef = useRef<number | undefined>(undefined);
-  const animationFrameRef = useRef<number | null>(null);
-  const offsetRef = useRef(0);
-  const [dragging, setDragging] = useState(false);
-  const draggable = canStart && busy !== order.id && order.fulfillment_status === "NEW" && !order.kitchen_started_at;
-
-  function renderOffset(value: number) {
-    offsetRef.current = value;
-    if (cardRef.current) cardRef.current.style.transform = `translate3d(${value}px, 0, 0)`;
-    if (revealRef.current) revealRef.current.style.opacity = String(Math.min(1, Math.max(0, value / 72)));
-  }
-
-  function stopAnimation() {
-    if (animationFrameRef.current === null) return;
-    window.cancelAnimationFrame(animationFrameRef.current);
-    animationFrameRef.current = null;
-  }
-
-  function animateOffset(target: number, onRest?: () => void) {
-    stopAnimation();
-    let position = offsetRef.current;
-    let velocity = 0;
-    let previousTime = performance.now();
-    const tick = (time: number) => {
-      const delta = Math.min(0.032, Math.max(0.001, (time - previousTime) / 1000));
-      previousTime = time;
-      const acceleration = (-480 * (position - target) - 39 * velocity) / 0.78;
-      velocity += acceleration * delta;
-      position += velocity * delta;
-      renderOffset(position);
-      if (Math.abs(position - target) < 0.45 && Math.abs(velocity) < 4) {
-        renderOffset(target);
-        animationFrameRef.current = null;
-        onRest?.();
-        return;
-      }
-      animationFrameRef.current = window.requestAnimationFrame(tick);
-    };
-    animationFrameRef.current = window.requestAnimationFrame(tick);
-  }
-
-  const bindDrag = useDrag(({ active, first, movement: [movementX], velocity: [velocityX] }) => {
-    if (!draggable) return;
-    const x = Math.max(0, Math.min(112, movementX));
-    if (active) {
-      if (first) {
-        stopAnimation();
-        setDragging(true);
-      }
-      renderOffset(x);
-      return;
-    }
-    setDragging(false);
-    const width = shellRef.current?.clientWidth || 320;
-    const threshold = Math.min(104, Math.max(68, width * 0.24));
-    const committed = x >= threshold || (x >= 42 && velocityX >= 0.62);
-    if (!committed) {
-      animateOffset(0);
-      return;
-    }
-    animateOffset(112, () => {
-      onStart(order);
-      commitTimerRef.current = window.setTimeout(() => animateOffset(0), 120);
-    });
-  }, {
-    axis: "x",
-    bounds: { left: 0, right: 112 },
-    rubberband: 0.08,
-    threshold: 6,
-    filterTaps: true,
-  });
-
-  useEffect(() => () => {
-    stopAnimation();
-    if (commitTimerRef.current !== undefined) window.clearTimeout(commitTimerRef.current);
-  }, []);
-
-  useEffect(() => {
-    if (!order.kitchen_started_at || !shellRef.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    shellRef.current.animate(
-      [{ opacity: 0.72, transform: "translate3d(-1rem, 0, 0)" }, { opacity: 1, transform: "translate3d(0, 0, 0)" }],
-      { duration: 260, easing: "cubic-bezier(.22, 1, .36, 1)" },
-    );
-  }, [order.kitchen_started_at]);
-
-  return (
-    <div
-      ref={shellRef}
-      className={`swipe-shell${draggable ? " can-swipe" : ""}`}
-    >
-      {draggable && <div ref={revealRef} className="swipe-reveal" aria-hidden="true"><span>В ПРОЦЕССЕ</span><b>→</b></div>}
-      <div
-        ref={cardRef}
-        {...(draggable ? bindDrag() : {})}
-        className={`swipe-card${dragging ? " is-dragging" : ""}`}
-        style={{ touchAction: "pan-y" }}
-      >
-        <KitchenOrderCard
-          order={order}
-          seenIds={seenIds}
-          busy={busy}
-          etaBusy={etaBusy}
-          onSeen={onSeen}
-          onPrimary={onPrimary}
-          onEstimateReady={onEstimateReady}
-          onResetPreparation={onResetPreparation}
-        />
-      </div>
-    </div>
-  );
-}
-
 function KitchenOrderCard({
   order,
   seenIds,
@@ -540,7 +308,6 @@ function KitchenOrderCard({
   onSeen,
   onPrimary,
   onEstimateReady,
-  onResetPreparation,
 }: {
   order: Order;
   seenIds: Set<string>;
@@ -549,7 +316,6 @@ function KitchenOrderCard({
   onSeen(order: Order): void;
   onPrimary(order: Order): void;
   onEstimateReady(order: Order, minutes?: number, estimatedReadyAt?: string): void;
-  onResetPreparation(order: Order): void;
 }) {
   const unread = !seenIds.has(seenKey(order));
   const addedAt = order.latest_addition?.created_at;
@@ -564,10 +330,8 @@ function KitchenOrderCard({
             <strong>Заказ #{order.public_number}</strong>
           </div>
           <div className="order-side">
-            {order.kitchen_started_at
-              ? <span className="progress-badge">В процессе</span>
-              : <span className={unread ? "new-badge" : "read-badge"}>{unread ? "Новый" : "Прочитано"}</span>}
-            <Menu order={order} busy={busy === order.id} onResetPreparation={onResetPreparation} />
+            <span className={unread ? "new-badge" : "read-badge"}>{unread ? "Новый" : "Прочитано"}</span>
+            <Menu order={order} />
           </div>
         </div>
         <ul className="items-compact" aria-label={`Блюда заказа #${order.public_number}`}>
@@ -588,6 +352,7 @@ function KitchenOrderCard({
           <i aria-hidden="true">·</i>
           <span>{compactPaymentText(order)} · {money(order.total_minor)}</span>
         </div>
+        {isOverduePickup(order) && <p className="addition-note">{pickupReady ? "Ждёт выдачи" : "Ждёт готовности"}</p>}
         <KitchenTiming order={order} etaBusy={etaBusy} onEstimateReady={onEstimateReady} />
         {addedAt && <p className="addition-note">Дозаказ добавлен в {timeHHMM(addedAt)}</p>}
         {order.customer_comment && <p className="comment compact-comment"><AlertTriangle size={16} /> {order.customer_comment}</p>}
@@ -790,7 +555,7 @@ function OwnerRoleSwitch({ activeRole }: { activeRole: Role }) {
   );
 }
 
-function Menu({ order, busy, onResetPreparation }: { order: Order; busy: boolean; onResetPreparation(order: Order): void }) {
+function Menu({ order }: { order: Order }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="menu">
@@ -806,18 +571,6 @@ function Menu({ order, busy, onResetPreparation }: { order: Order; busy: boolean
       </button>
       {open && (
         <div className="popover" onClick={(event) => event.stopPropagation()}>
-          {order.kitchen_started_at && order.fulfillment_status === "NEW" && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setOpen(false);
-                onResetPreparation(order);
-              }}
-            >
-              Вернуть в новые
-            </button>
-          )}
           <a href={problemLink(order)} target="_blank" rel="noreferrer">Сообщить о проблеме</a>
           <span>Сумма: {money(order.total_minor)}</span>
         </div>

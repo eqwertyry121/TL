@@ -35,21 +35,18 @@ export function locationCopy(locale: Locale) {
     ru: {
       title: "Выберите точку",
       change: "Сменить точку",
-      pickupOnly: "На Подбаре пока только самовывоз",
       orderLocation: "Чтобы добавить блюда, выберите точку заказа",
       empty: "Меню этой точки пока не опубликовано",
     },
     sr: {
       title: "Izaberite lokaciju",
       change: "Promeni lokaciju",
-      pickupOnly: "Na Podbari je trenutno dostupno samo lično preuzimanje",
       orderLocation: "Da biste dodali jela, izaberite lokaciju porudžbine",
       empty: "Meni ove lokacije još nije objavljen",
     },
     en: {
       title: "Choose a location",
       change: "Change location",
-      pickupOnly: "Podbara currently offers pickup only",
       orderLocation: "To add dishes, choose the order’s location",
       empty: "This location’s menu has not been published yet",
     },

@@ -1,11 +1,10 @@
 import type { Order, Role } from "@tk-delivery/api-client/generated";
-import { useDrag } from "@use-gesture/react";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
 import { clientLabel, courierEtaLink, courierTimeText, createStaffApi, isAuthError, mapLink, money, openTelegramLink, paymentText, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
-import { AlertTriangle, Check, ChevronRight, Copy, MapPin, MoreVertical, Phone, RefreshCw, RotateCcw, WifiOff } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { AlertTriangle, Check, Copy, MapPin, MoreVertical, Phone, RefreshCw, RotateCcw, WifiOff } from "lucide-react";
+import type { RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const api = createStaffApi("COURIER");
@@ -258,7 +257,7 @@ function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen
       <div className="lane-title"><h2>{title}</h2><span>{orders.length}</span></div>
       <div className="lane-list">
         {orders.length === 0 ? <div className="empty">{lane === "now" ? "Сейчас ничего не везёте" : "Следующих доставок нет"}</div> : orders.map((order) => {
-          const card = (
+          return (
             <CourierOrderCard
               key={order.id}
               order={order}
@@ -267,152 +266,18 @@ function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen
               etaBusy={etaBusy}
               onSeen={onSeen}
               onDelivered={onDelivered}
+              onStart={onStart}
               onETA={onETA}
               onReset={onReset}
             />
           );
-          if (lane === "later" && onStart) return <SwipeableCourierCard key={order.id} order={order} disabled={Boolean(busy)} onStart={onStart}>{card}</SwipeableCourierCard>;
-          return card;
         })}
       </div>
     </section>
   );
 }
 
-function SwipeableCourierCard({ order, disabled, onStart, children }: { order: Order; disabled: boolean; onStart(order: Order): Promise<boolean>; children: ReactNode }) {
-  const shellRef = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const revealRef = useRef<HTMLDivElement>(null);
-  const offsetRef = useRef(0);
-  const animationFrameRef = useRef<number | null>(null);
-  const [armed, setArmed] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const armedRef = useRef(false);
-  const committedRef = useRef(false);
-
-  function renderOffset(value: number) {
-    offsetRef.current = value;
-    if (cardRef.current) cardRef.current.style.transform = `translate3d(${value}px, 0, 0)`;
-    if (revealRef.current) {
-      const opacity = value < 34
-        ? (value / 34) * 0.72
-        : 0.72 + Math.min(1, (value - 34) / 54) * 0.28;
-      revealRef.current.style.opacity = String(Math.max(0, Math.min(1, opacity)));
-    }
-  }
-
-  function stopAnimation() {
-    if (animationFrameRef.current === null) return;
-    window.cancelAnimationFrame(animationFrameRef.current);
-    animationFrameRef.current = null;
-  }
-
-  function animateOffset(target: number, onRest?: () => void) {
-    stopAnimation();
-    let position = offsetRef.current;
-    let velocity = 0;
-    let previousTime = performance.now();
-    const movingOut = target > position;
-    const stiffness = movingOut ? 410 : 500;
-    const damping = movingOut ? 35 : 39;
-    const mass = 0.76;
-
-    const tick = (time: number) => {
-      const delta = Math.min(0.032, Math.max(0.001, (time - previousTime) / 1000));
-      previousTime = time;
-      const acceleration = (-stiffness * (position - target) - damping * velocity) / mass;
-      velocity += acceleration * delta;
-      position += velocity * delta;
-      renderOffset(position);
-      if (Math.abs(position - target) < 0.45 && Math.abs(velocity) < 4) {
-        renderOffset(target);
-        animationFrameRef.current = null;
-        onRest?.();
-        return;
-      }
-      animationFrameRef.current = window.requestAnimationFrame(tick);
-    };
-
-    animationFrameRef.current = window.requestAnimationFrame(tick);
-  }
-
-  useEffect(() => () => stopAnimation(), []);
-
-  const bind = useDrag(({ active, first, offset: [rawX], velocity: [vx], direction: [dx], cancel }) => {
-    if (disabled || committedRef.current) {
-      cancel();
-      return;
-    }
-    const width = shellRef.current?.clientWidth ?? 320;
-    const revealDistance = Math.min(156, Math.max(108, width * 0.38));
-    const commitDistance = revealDistance * 0.64;
-    const positiveMovement = Math.max(0, rawX);
-    const next = positiveMovement <= revealDistance
-      ? positiveMovement
-      : Math.min(revealDistance + 18, revealDistance + (positiveMovement - revealDistance) * 0.12);
-
-    if (active) {
-      if (first) {
-        stopAnimation();
-        setDragging(true);
-      }
-      const nextArmed = next >= commitDistance;
-      if (armedRef.current !== nextArmed) {
-        if (nextArmed) swipeThresholdHaptic();
-        armedRef.current = nextArmed;
-        setArmed(nextArmed);
-      }
-      renderOffset(next);
-      return;
-    }
-    setDragging(false);
-    const commit = next >= commitDistance || (vx > 0.5 && dx > 0 && next > 34);
-    if (!commit) {
-      armedRef.current = false;
-      setArmed(false);
-      animateOffset(0);
-      return;
-    }
-
-    committedRef.current = true;
-    setArmed(true);
-    animateOffset(width + 24, () => {
-      void onStart(order).then((succeeded) => {
-        if (succeeded) return;
-        committedRef.current = false;
-        armedRef.current = false;
-        setArmed(false);
-        animateOffset(0);
-      });
-    });
-  }, {
-    axis: "x",
-    filterTaps: true,
-    threshold: 6,
-    from: () => [offsetRef.current, 0],
-  });
-
-  return (
-    <div ref={shellRef} className={`swipe-shell${armed ? " is-armed" : ""}`}>
-      <div ref={revealRef} className="swipe-reveal" aria-hidden="true">
-        {armed ? <Check size={23} /> : <ChevronRight size={23} />}
-        <span>{armed ? "Отпустите" : "Везу сейчас"}</span>
-      </div>
-      <div ref={cardRef} {...bind()} className={`swipe-card${dragging ? " is-dragging" : ""}`} style={{ touchAction: "pan-y" }}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function swipeThresholdHaptic() {
-  const telegramWindow = window as typeof window & {
-    Telegram?: { WebApp?: { HapticFeedback?: { selectionChanged?: () => void } } };
-  };
-  telegramWindow.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
-}
-
-function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, onETA, onReset }: { order: Order; unread: boolean; busy: boolean; etaBusy: string; onSeen(orderId: string): void; onDelivered(order: Order): void; onETA(order: Order, minutes: number): void; onReset?(order: Order): void }) {
+function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, onStart, onETA, onReset }: { order: Order; unread: boolean; busy: boolean; etaBusy: string; onSeen(orderId: string): void; onDelivered(order: Order): void; onStart?(order: Order): Promise<boolean>; onETA(order: Order, minutes: number): void; onReset?(order: Order): void }) {
   return (
     <article className={`order-row${unread ? " is-new" : ""}${order.courier_started_at ? " is-driving" : ""}`} onClick={() => onSeen(order.id)}>
       <OrderAvatar order={order} unread={unread} />
@@ -426,14 +291,19 @@ function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, o
         </div>
         <div className="order-meta-line"><CustomerBadge order={order} /><span className="payment-chip">{paymentText(order)}</span></div>
         {(order.delivery_requested_at || order.estimated_ready_at) && <div className="delivery-timing-compact">{order.delivery_requested_at && <span>Клиент просил к ~{new Date(order.delivery_requested_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>}{order.estimated_ready_at && <span>Кухня ожидала ~{new Date(order.estimated_ready_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>}</div>}
-        <div className="address-compact"><MapPin size={18} /><span>{order.address || "Адрес не указан"}</span></div>
+        <div className="address-compact"><MapPin size={18} /><span><strong>Забрать</strong> · {order.menu_location_code === "podbara" ? "Подбара" : "Телеп"}{order.dispatch_address && ` · ${order.dispatch_address}`}</span></div>
+        <div className="address-compact"><MapPin size={18} /><span><strong>Отвезти</strong> · {order.address || "Адрес не указан"}</span></div>
         {order.phone ? <a className="phone-compact" href={`tel:${order.phone}`} onClick={(event) => event.stopPropagation()}><Phone size={18} /><span>{order.phone}</span></a> : <div className="phone-compact is-disabled"><Phone size={18} /><span>Телефон не указан</span></div>}
         <ul className="items-compact" aria-label={`Состав заказа #${order.public_number}`}>
           {order.items.map((item, index) => <li key={`${item.menu_item_id}-${index}`}><b>{item.quantity}×</b><span>{item.snapshot_title}</span></li>)}
         </ul>
         <div className="courier-footer">
           <div className="cash-compact">{order.payment_method === "cash" ? money(order.total_minor) : "ОПЛАЧЕН"}</div>
-          <button className="primary compact-action" disabled={busy} onClick={(event) => { event.stopPropagation(); void onDelivered(order); }}><Check size={20} /> ДОСТАВЛЕНО</button>
+          <button className="primary compact-action" disabled={busy} onClick={(event) => {
+            event.stopPropagation();
+            if (order.courier_started_at) void onDelivered(order);
+            else void onStart?.(order);
+          }}><Check size={20} />{order.courier_started_at ? "ДОСТАВЛЕНО" : "ВЕЗУ"}</button>
         </div>
         <div className="eta compact-eta" onClick={(event) => event.stopPropagation()}>
           <span>Сообщить ETA:</span>

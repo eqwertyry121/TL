@@ -825,14 +825,14 @@ func (w *Worker) pickupReadyText(ctx context.Context, orderID uuid.UUID, publicN
 
 func (w *Worker) courierText(ctx context.Context, orderID uuid.UUID) (string, error) {
 	var publicNumber, total int
-	var paymentMethod, phoneCipher, addressCipher, username string
+	var paymentMethod, phoneCipher, addressCipher, username, location, dispatch string
 	err := w.pool.QueryRow(ctx, `
 		SELECT o.public_number, o.total_minor, o.payment_method, o.phone_ciphertext, o.address_ciphertext,
-			COALESCE(u.username, '')
+			COALESCE(u.username, ''), o.menu_location_code, o.dispatch_address_snapshot
 		FROM orders o
 		JOIN users u ON u.id=o.client_user_id
 		WHERE o.id=$1 AND o.fulfillment_type='delivery'
-	`, orderID).Scan(&publicNumber, &total, &paymentMethod, &phoneCipher, &addressCipher, &username)
+	`, orderID).Scan(&publicNumber, &total, &paymentMethod, &phoneCipher, &addressCipher, &username, &location, &dispatch)
 	if err != nil {
 		return "", err
 	}
@@ -844,9 +844,17 @@ func (w *Worker) courierText(ctx context.Context, orderID uuid.UUID) (string, er
 	if err != nil {
 		return "", err
 	}
+	point := "Телеп"
+	if location == "podbara" {
+		point = "Подбара"
+	}
+	if dispatch != "" {
+		point += " · " + dispatch
+	}
 	lines := []string{
 		fmt.Sprintf("Заказ #%d готов к доставке", publicNumber),
-		"Адрес: " + address,
+		"Забрать: " + point,
+		"Отвезти: " + address,
 		"Телефон: " + phone,
 		fmt.Sprintf("Оплата: %s", paymentText(paymentMethod, total)),
 	}
@@ -1162,7 +1170,9 @@ func clientText(publicNumber int, template string, locale string) string {
 	}
 	switch template {
 	case "client_order_out_for_delivery":
-		return localizedOrderText(publicNumber, locale, "Заказ #%d передан в доставку.", "Porudžbina #%d je predata kuriru.", "Order #%d is out for delivery.")
+		return localizedOrderText(publicNumber, locale, "Заказ #%d готов и ждёт курьера.", "Porudžbina #%d je spremna i čeka dostavljača.", "Order #%d is ready and awaiting the courier.")
+	case "client_courier_started":
+		return localizedOrderText(publicNumber, locale, "Курьер уже везёт заказ #%d.", "Dostavljač je krenuo sa porudžbinom #%d.", "Order #%d is on its way.")
 	case "client_order_ready_for_pickup":
 		return localizedOrderText(publicNumber, locale, "Заказ #%d готов к самовывозу. Можно забирать.", "Porudžbina #%d je spremna za preuzimanje.", "Order #%d is ready for pickup.")
 	case "client_order_delivered":
