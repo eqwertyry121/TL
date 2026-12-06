@@ -8,7 +8,7 @@ const generatedPath = resolve(root, "packages/api-client/src/generated.ts");
 
 const server = readFileSync(serverPath, "utf8");
 const openapi = readFileSync(openapiPath, "utf8");
-const generated = readFileSync(generatedPath, "utf8");
+const generated = readFileSync(generatedPath, "utf8").replace(/\r\n/g, "\n");
 
 const ignoredBackendRoutes = new Set([
   "GET /health",

@@ -605,7 +605,7 @@ export interface AuditLogResponse {
 }
 
 export interface DeliveryLocationSettings {
-  location: MenuLocationCode;
+  location: "telep" | "podbara";
   enabled: boolean;
   fee_minor: number;
   minimum_minor: number;
