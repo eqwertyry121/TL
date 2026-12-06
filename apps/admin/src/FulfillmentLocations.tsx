@@ -14,24 +14,33 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
   const [draft, setDraft] = useState<DeliveryLocationSettings>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [healthError, setHealthError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     withAuth((token) => Promise.all([
       Promise.all(locations.map((code) => api.deliveryLocation(token, code))),
       api.reservationLocations(token),
       api.staff(token),
-      api.fulfillmentHealth(token),
-    ])).then(([settings, reservations, employees, report]) => {
+    ])).then(([settings, reservations, employees]) => {
       if (!active) return;
       setDelivery(settings);
-      setHealth(report.locations);
       setBooking(reservations.locations);
       setStaff(employees.staff.filter((member) => member.role === "KITCHEN" && member.active));
+      setLoadError("");
     }).catch(() => {
-      if (active) setNotice("Не удалось загрузить настройки точек. Обновите страницу.");
+      if (active) setLoadError("Не удалось загрузить настройки точек.");
+    });
+    withAuth((token) => api.fulfillmentHealth(token)).then((report) => {
+      if (!active) return;
+      setHealth(report.locations);
+      setHealthError(false);
+    }).catch(() => {
+      if (active) setHealthError(true);
     });
     return () => { active = false; };
-  }, [api]);
+  }, [api, loadAttempt]);
 
   async function save(action: () => Promise<void>) {
     setBusy(true);
@@ -117,5 +126,9 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
       })}
     </div>}
     {notice && <p role="status">{notice}</p>}
+    {(loadError || healthError) && <div role="status">
+      <p>{loadError || "Не удалось обновить статистику заказов."}</p>
+      <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Повторить загрузку</button>
+    </div>}
   </section>;
 }

@@ -64,6 +64,10 @@ func TestTwoKitchensShareOneCourier(t *testing.T) {
 	if err != nil || order.DispatchAddress != "Temerinska 44" || order.DeliveryFeeMinor != 250 {
 		t.Fatalf("Podbara delivery got %+v, %v", order, err)
 	}
+	report, err := st.FulfillmentHealth(ctx, admin, now)
+	if err != nil || len(report) != 1 || report[0]["location"] != "podbara" || report[0]["fulfillment_type"] != "delivery" {
+		t.Fatalf("expected Podbara delivery in fulfillment health: %+v, %v", report, err)
+	}
 	if _, err := makeOrder(second, "telep", classicKhinkaliID); !errors.Is(err, core.ErrDeliveryTimingUnavailable) {
 		t.Fatalf("Telep must not reuse the reserved courier slot: %v", err)
 	}

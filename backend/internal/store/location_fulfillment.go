@@ -141,14 +141,14 @@ func (s *Store) FulfillmentHealth(ctx context.Context, sess core.Session, now ti
 		return nil, core.ErrForbidden
 	}
 	rows, err := s.pool.Query(ctx, `SELECT o.menu_location_code, o.fulfillment_type,
-		COUNT(*) FILTER (WHERE o.fulfillment_status='NEW' AND o.pickup_at <= $1 - interval '30 minutes')::int,
-		COUNT(*) FILTER (WHERE o.fulfillment_status='READY_FOR_PICKUP' AND o.pickup_at <= $1 - interval '30 minutes')::int,
-		COUNT(*) FILTER (WHERE o.ready_at > o.pickup_at AND o.created_at >= $1 - interval '30 days')::int,
-		COUNT(*) FILTER (WHERE o.delivered_at > o.pickup_at + interval '30 minutes' AND o.created_at >= $1 - interval '30 days')::int,
-		COUNT(*) FILTER (WHERE o.fulfillment_status='CANCELLED' AND o.created_at >= $1 - interval '30 days')::int
-		FROM orders o WHERE o.created_at >= $1 - interval '30 days'
+		COUNT(*) FILTER (WHERE o.fulfillment_status='NEW' AND o.pickup_at <= $1)::int,
+		COUNT(*) FILTER (WHERE o.fulfillment_status='READY_FOR_PICKUP' AND o.pickup_at <= $1)::int,
+		COUNT(*) FILTER (WHERE o.ready_at > o.pickup_at AND o.created_at >= $2)::int,
+		COUNT(*) FILTER (WHERE o.delivered_at > o.pickup_at + interval '30 minutes' AND o.created_at >= $2)::int,
+		COUNT(*) FILTER (WHERE o.fulfillment_status='CANCELLED' AND o.created_at >= $2)::int
+		FROM orders o WHERE o.created_at >= $2
 		OR o.fulfillment_status IN ('NEW','READY_FOR_PICKUP')
-		GROUP BY 1,2 ORDER BY 1,2`, now)
+		GROUP BY 1,2 ORDER BY 1,2`, now.Add(-30*time.Minute), now.AddDate(0, 0, -30))
 	if err != nil {
 		return nil, err
 	}

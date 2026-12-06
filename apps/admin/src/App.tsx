@@ -121,7 +121,7 @@ export function App() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
-  const skipInitialLoadRef = useRef(false);
+  const bootstrappedTabRef = useRef<AdminTab | undefined>(undefined);
 	const knownReservationIDsRef = useRef<Set<string> | null>(null);
   const activeItem = navItem(tab);
   const activeOrdersCount = (dashboard?.new_orders || 0) + (dashboard?.out_for_delivery || 0) + (dashboard?.ready_for_pickup || 0);
@@ -343,7 +343,9 @@ export function App() {
     let stopped = false;
     api.bootstrap(tab, bootstrapOptions(tab, range)).then((response) => {
       if (stopped) return;
-      skipInitialLoadRef.current = true;
+      if ((tab !== "home" && tab !== "schedule") || Boolean(response.settings && (tab !== "schedule" || response.schedule))) {
+        bootstrappedTabRef.current = tab;
+      }
       applyBootstrap(response);
     }).catch((err) => {
       if (!stopped) setError(errorText(err));
@@ -357,10 +359,9 @@ export function App() {
 
   useEffect(() => {
     if (!token) return;
-    if (skipInitialLoadRef.current) {
-      skipInitialLoadRef.current = false;
-      return;
-    }
+    const bootstrappedTab = bootstrappedTabRef.current;
+    bootstrappedTabRef.current = undefined;
+    if (bootstrappedTab === tab) return;
     void load(token, range, tab);
   }, [tab, token]);
 

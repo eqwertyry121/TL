@@ -636,20 +636,16 @@ func (s *Server) adminBootstrap(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		response["reservations"] = map[string]any{"reservations": reservations}
-	case "settings":
+	case "home", "settings", "schedule":
 		settings, err := s.store.Settings(r.Context())
 		if err != nil {
 			writeError(w, err)
 			return
 		}
 		response["settings"] = settings
-	case "schedule":
-		schedule, err := s.store.Schedule(r.Context())
-		if err != nil {
-			writeError(w, err)
-			return
+		if req.Tab == "schedule" {
+			response["schedule"] = map[string]any{"schedule": settings.Schedule}
 		}
-		response["schedule"] = map[string]any{"schedule": schedule}
 	case "staff":
 		staff, err := s.store.AdminStaff(r.Context(), session)
 		if err != nil {
