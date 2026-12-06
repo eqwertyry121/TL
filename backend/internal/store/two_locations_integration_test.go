@@ -55,6 +55,11 @@ func TestTwoKitchensShareOneCourier(t *testing.T) {
 	}
 	first := clientSession(t, ctx, st, 7000000301)
 	second := clientSession(t, ctx, st, 7000000302)
+	evening := time.Date(today.Year(), today.Month(), today.Day(), 20, 0, 0, 0, belgrade)
+	slots, err := st.DeliverySlotsForLocation(ctx, first, evening, "podbara")
+	if err != nil || slots.ASAP == nil {
+		t.Fatalf("Podbara's later cutoff must apply independently: %+v, %v", slots, err)
+	}
 	order, err := makeOrder(first, "podbara", item.ID)
 	if err != nil || order.DispatchAddress != "Temerinska 44" || order.DeliveryFeeMinor != 250 {
 		t.Fatalf("Podbara delivery got %+v, %v", order, err)

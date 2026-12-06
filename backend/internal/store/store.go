@@ -804,11 +804,7 @@ func deliverySlotBounds(localNow time.Time, settings core.Settings) (time.Time, 
 	return first, last, nil
 }
 
-func (s *Store) deliverySlotLoads(ctx context.Context, first, last time.Time, interval time.Duration, locations ...string) (map[time.Time]int, error) {
-	location := "telep"
-	if len(locations) != 0 {
-		location = locations[0]
-	}
+func (s *Store) deliverySlotLoads(ctx context.Context, first, last time.Time, interval time.Duration, location string) (map[time.Time]int, error) {
 	counts := map[time.Time]int{}
 	rows, err := s.pool.Query(ctx, `
 		SELECT slot_at, SUM(load)::int
@@ -1818,7 +1814,7 @@ func (s *Store) CalculateForMenu(ctx context.Context, sess core.Session, input [
 		if err != nil {
 			return core.Calculation{}, err
 		}
-		if settings.DeliveryTimingEnabled && s.deliveryTimingAccess(sess.TelegramUserID) && (timing.Mode != "" || timing.RequestedAt != nil) {
+		if settings.DeliveryTimingEnabled && s.deliveryTimingAccess(sess.TelegramUserID) {
 			settings.Schedule, err = s.ScheduleForLocation(ctx, location)
 			if err != nil {
 				return core.Calculation{}, err
@@ -1857,7 +1853,7 @@ func (s *Store) CalculateForMenu(ctx context.Context, sess core.Session, input [
 	if fulfillmentType == core.FulfillmentPickup {
 		calc.DeliveryFeeMinor = 0
 	} else if settings.DeliveryTimingEnabled && s.deliveryTimingAccess(sess.TelegramUserID) {
-		target, delay, err := s.resolveDeliveryTiming(ctx, timing, settings, now)
+		target, delay, err := s.resolveDeliveryTiming(ctx, timing, settings, now, location)
 		if err != nil {
 			return core.Calculation{}, err
 		}
@@ -3087,12 +3083,12 @@ func normalizeDeliveryTiming(input DeliveryTimingInput) (string, *time.Time, err
 	}
 }
 
-func (s *Store) resolveDeliveryTiming(ctx context.Context, input DeliveryTimingInput, settings core.Settings, now time.Time) (time.Time, int, error) {
+func (s *Store) resolveDeliveryTiming(ctx context.Context, input DeliveryTimingInput, settings core.Settings, now time.Time, location string) (time.Time, int, error) {
 	mode, requested, err := normalizeDeliveryTiming(input)
 	if err != nil {
 		return time.Time{}, 0, err
 	}
-	slots, err := s.deliverySlotsForSettings(ctx, settings, now)
+	slots, err := s.deliverySlotsForSettings(ctx, settings, now, location)
 	if err != nil {
 		return time.Time{}, 0, err
 	}
@@ -3113,7 +3109,7 @@ func (s *Store) resolveDeliveryTiming(ctx context.Context, input DeliveryTimingI
 	return time.Time{}, 0, core.ErrDeliveryTimeInvalid
 }
 
-func (s *Store) deliverySlotsForSettings(ctx context.Context, settings core.Settings, now time.Time) (core.DeliverySlots, error) {
+func (s *Store) deliverySlotsForSettings(ctx context.Context, settings core.Settings, now time.Time, location string) (core.DeliverySlots, error) {
 	if !core.CanAcceptOrder(now, settings).OK {
 		return core.DeliverySlots{}, core.ErrDeliveryTimingUnavailable
 	}
@@ -3131,7 +3127,7 @@ func (s *Store) deliverySlotsForSettings(ctx context.Context, settings core.Sett
 		return result, nil
 	}
 	interval := time.Duration(settings.DeliverySlotMinutes) * time.Minute
-	counts, err := s.deliverySlotLoads(ctx, first, last, interval)
+	counts, err := s.deliverySlotLoads(ctx, first, last, interval, location)
 	if err != nil {
 		return core.DeliverySlots{}, err
 	}

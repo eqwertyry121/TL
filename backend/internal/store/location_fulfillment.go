@@ -13,6 +13,7 @@ import (
 // DeliveryLocationSettings holds the delivery settings for one restaurant.
 type DeliveryLocationSettings struct {
 	DispatchAddress string `json:"-"`
+	inheritsCutoff  bool
 	Location        string `json:"location"`
 	Enabled         bool   `json:"enabled"`
 	FeeMinor        int    `json:"fee_minor"`
@@ -26,13 +27,13 @@ func loadDeliveryLocation(ctx context.Context, q staffQueryer, location string, 
 	settings := DeliveryLocationSettings{Location: location}
 	query := `SELECT COALESCE(l.enabled,a.delivery_enabled), COALESCE(l.fee_minor,a.flat_delivery_fee_minor),
 		COALESCE(l.minimum_minor,a.delivery_minimum_order_minor), COALESCE(l.prep_minutes,a.delivery_min_lead_minutes),
-		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address
+		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address, l.enabled IS NULL
 		FROM location_delivery_settings l JOIN reservation_locations r ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true`
 	if lock {
 		query += " FOR SHARE OF l,a"
 	}
 	err := q.QueryRow(ctx, query, location).Scan(&settings.Enabled, &settings.FeeMinor,
-		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress)
+		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff)
 	return settings, err
 }
 
@@ -92,7 +93,9 @@ func applyDeliveryLocation(settings core.Settings, delivery DeliveryLocationSett
 	settings.FlatDeliveryFeeMinor = delivery.FeeMinor
 	settings.DeliveryMinimumOrderMinor = delivery.MinimumMinor
 	settings.DeliveryMinLeadMinutes = delivery.PrepMinutes
-	settings.DeliveryLastTargetTime = min(settings.DeliveryLastTargetTime, delivery.CutoffTime)
+	if !delivery.inheritsCutoff {
+		settings.DeliveryLastTargetTime = delivery.CutoffTime
+	}
 	settings.Schedule = append([]core.ScheduleDay(nil), settings.Schedule...)
 	for i, day := range settings.Schedule {
 		open := max(day.OpenTime, delivery.OpenTime)

@@ -11,7 +11,7 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
   const [booking, setBooking] = useState<ReservationLocation[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [health, setHealth] = useState<FulfillmentHealth[]>([]);
-  const [editing, setEditing] = useState<MenuLocationCode>();
+  const [draft, setDraft] = useState<DeliveryLocationSettings>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
@@ -54,7 +54,7 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
     void save(async () => {
       const saved = await withAuth((token) => api.updateDeliveryLocation(token, next));
       patch(saved.location, saved);
-      setEditing(undefined);
+      setDraft(undefined);
     });
   }
 
@@ -62,6 +62,7 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
     {delivery.map((entry) => {
       const code = entry.location;
       const point = booking.find((location) => location.code === code);
+      const editing = draft?.location === code;
       return <article className="panel stack" key={code}>
         <h2>{names[code]}</h2>
         <p className="muted">{point?.address}</p>
@@ -70,22 +71,22 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
             `Самовывоз · просрочено: готовность ${row.waiting_ready}, выдача ${row.waiting_pickup}. Поздние отметки за 30 дней: готово ${row.late_ready}, забрано ${row.late_pickup}. Отменено: ${row.cancelled}.`}
         </p>)}
         <div className="actions">
-          <button type="button" disabled={busy || editing === code} onClick={() => saveDelivery({ ...entry, enabled: !entry.enabled })}>
+          <button type="button" disabled={busy || editing} onClick={() => saveDelivery({ ...entry, enabled: !entry.enabled })}>
             {entry.enabled ? "Приостановить доставку" : "Включить доставку"}
           </button>
           {point && <span>Самовывоз {point.pickup_open ? "открыт" : "закрыт"} · Бронь {point.is_open ? "открыта" : "закрыта"}</span>}
-          <button type="button" onClick={() => setEditing(editing === code ? undefined : code)}>Настройки доставки</button>
+          <button type="button" onClick={() => setDraft(editing ? undefined : entry)}>{editing ? "Закрыть настройки" : "Настройки доставки"}</button>
         </div>
-        {editing === code && <form className="stack" onSubmit={(event) => { event.preventDefault(); saveDelivery(entry); }}>
+        {editing && <form className="stack" onSubmit={(event) => { event.preventDefault(); saveDelivery(draft); }}>
           {(["open_time", "cutoff_time"] as const).map((key) => <label key={key}>
             {key === "open_time" ? "Приём с" : "Приём до"}
-            <input required type="time" value={entry[key]} onChange={(event) => patch(code, { [key]: event.target.value })} />
+            <input required type="time" value={draft[key]} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} />
           </label>)}
           {([
             ["fee_minor", "Цена доставки, RSD", 100], ["minimum_minor", "Минимум заказа, RSD", 100], ["prep_minutes", "Подготовка, мин", 1],
           ] as const).map(([key, title, units]) => <label key={key}>{title}
             <input required type="number" min={units === 1 ? 5 : 0} max={units === 1 ? 180 : undefined} step={1 / units}
-              value={entry[key] / units} onChange={(event) => patch(code, { [key]: Math.round(event.target.valueAsNumber * units) })} />
+              value={draft[key] / units} onChange={(event) => setDraft({ ...draft, [key]: Math.round(event.target.valueAsNumber * units) })} />
           </label>)}
           <button className="primary" disabled={busy}>Сохранить доставку</button>
         </form>}
