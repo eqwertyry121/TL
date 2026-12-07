@@ -817,30 +817,29 @@ h2 {
 }
 
 .closed-banner {
-  position: relative;
-  z-index: 1;
-  margin-top: clamp(0.65rem, 1.8vw, 0.9rem);
-  border: 1px solid rgba(185, 85, 50, 0.2);
+  margin-top: .7rem;
+  border: 1px solid #dec3b1;
   border-radius: var(--radius-sm);
-  padding: clamp(0.7rem, 2vw, 0.95rem);
-  background: linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(242, 230, 216, 0.96));
-  color: #6b1f2a;
-  font-size: clamp(0.95rem, 2.4vw, 1.08rem);
+  padding: .8rem;
+  background: #f4e5d7;
+  color: var(--color-primary);
   font-weight: 800;
   text-align: center;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.58);
 }
 
-body.has-day-off-overlay {
-  overflow: hidden;
+.branch-day-banner {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  background: var(--color-primary);
+  color: white;
+  text-align: left;
 }
+
+body.has-day-off-overlay { overflow: hidden; }
 
 .app-shell.is-day-off-blocked .app-header,
-.app-shell.is-day-off-blocked .app-content {
-  pointer-events: none;
-  user-select: none;
-  opacity: 0.28;
-}
+.app-shell.is-day-off-blocked .app-content { opacity: .25; }
 
 .day-off-overlay {
   position: fixed;
@@ -848,72 +847,60 @@ body.has-day-off-overlay {
   z-index: 100;
   display: grid;
   place-items: center;
-  min-height: 100svh;
-  min-height: 100dvh;
+  overflow: auto;
   padding: max(1rem, env(safe-area-inset-top)) var(--page-pad) max(1rem, env(safe-area-inset-bottom));
-  background:
-    radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.86), transparent 22rem),
-    rgba(248, 241, 229, 0.94);
-  pointer-events: auto;
-  touch-action: none;
+  background: #32201acf;
   overscroll-behavior: contain;
 }
 
 .day-off-card {
   display: grid;
-  gap: clamp(0.78rem, 2.4vw, 1.05rem);
-  width: min(100%, 28rem);
-  border: 1px solid rgba(185, 85, 50, 0.18);
-  border-radius: clamp(1.35rem, 4vw, 2rem);
-  padding: clamp(1.35rem, 5vw, 2.2rem);
-  background:
-    radial-gradient(circle at 100% 0%, rgba(200, 155, 60, 0.45), transparent 42%),
-    linear-gradient(180deg, #fffefa 0%, #f8f1e5 100%);
-  color: #261a17;
+  gap: .9rem;
+  width: min(100%, 25rem);
+  border-radius: 1.35rem;
+  padding: clamp(1.35rem, 6vw, 2rem);
+  background: #fffaf1;
+  color: var(--text);
   text-align: center;
-  box-shadow: 0 1.1rem 3rem rgba(45, 84, 38, 0.14);
+  box-shadow: 0 1.2rem 3rem #261a1733;
 }
 
-.day-off-kicker {
-  justify-self: center;
-  border-radius: 999px;
-  padding: 0.35rem 0.74rem;
-  background: rgba(185, 85, 50, 0.12);
-  color: #6b1f2a;
-  font-size: clamp(0.72rem, 2vw, 0.82rem);
-  font-weight: 900;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+.day-off-kicker, .branch-day-address {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  color: var(--color-primary);
+  font-size: .88rem;
+  font-weight: 750;
+}
+
+.day-off-kicker { justify-self: center; }
+.branch-day-card {
+  border-top: .4rem solid var(--color-primary);
+  text-align: left;
 }
 
 .day-off-card h1 {
-  color: #6b1f2a;
-  font-family: var(--font-body);
-  font-size: clamp(2.65rem, 13vw, 4.8rem);
-  font-weight: 900;
-  line-height: 0.88;
-  letter-spacing: -0.055em;
+  margin: 0;
+  color: var(--color-primary);
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 9vw, 3.1rem);
+  line-height: 1.04;
 }
 
-.day-off-card p {
-  max-width: 22rem;
-  margin: 0 auto;
-  color: rgba(38, 26, 23, 0.76);
-  font-size: clamp(1.02rem, 3vw, 1.16rem);
-  font-weight: 650;
-  line-height: 1.45;
+.day-off-card p { margin: 0; }
+.day-off-card small { color: var(--muted); line-height: 1.4; }
+.branch-day-card .branch-day-change {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 3.1rem;
 }
-
-.day-off-card small {
-  display: block;
-  color: rgba(38, 26, 23, 0.64);
-  font-size: clamp(0.88rem, 2.4vw, 0.98rem);
-  line-height: 1.45;
-}
-
-.day-off-card small strong {
-  color: #261a17;
-  font-weight: 850;
+.branch-day-card .day-off-menu {
+  border: 1px solid #dec3b1;
+  background: transparent;
+  color: var(--color-primary);
 }
 
 .dialog-backdrop {
