@@ -14,7 +14,7 @@ import (
 type DeliveryLocationSettings struct {
 	DispatchAddress string `json:"-"`
 	inheritsCutoff  bool
-	closedOn        string
+	manuallyClosed  bool
 	Location        string `json:"location"`
 	Enabled         bool   `json:"enabled"`
 	FeeMinor        int    `json:"fee_minor"`
@@ -29,13 +29,13 @@ func loadDeliveryLocation(ctx context.Context, q staffQueryer, location string, 
 	query := `SELECT COALESCE(l.enabled,a.delivery_enabled), COALESCE(l.fee_minor,a.flat_delivery_fee_minor),
 		COALESCE(l.minimum_minor,a.delivery_minimum_order_minor), COALESCE(l.prep_minutes,a.delivery_min_lead_minutes),
 		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address, l.location_code='telep' AND l.prep_minutes IS NULL,
-		COALESCE(to_char(r.closed_on,'YYYY-MM-DD'),'')
+		r.manually_closed
 		FROM reservation_locations r JOIN location_delivery_settings l ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true`
 	if lock {
 		query += " FOR SHARE OF r,l,a"
 	}
 	err := q.QueryRow(ctx, query, location).Scan(&settings.Enabled, &settings.FeeMinor,
-		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff, &settings.closedOn)
+		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff, &settings.manuallyClosed)
 	return settings, err
 }
 
@@ -215,8 +215,8 @@ func validateKitchenLocations(locations []string) bool {
 	return len(locations) == 1 || locations[0] != locations[1]
 }
 
-func (s *Store) DeliveryOrderSettings(ctx context.Context, location string, now time.Time) (core.Settings, error) {
-	settings, err := s.SettingsForLocationAt(ctx, location, now)
+func (s *Store) DeliveryOrderSettings(ctx context.Context, location string) (core.Settings, error) {
+	settings, err := s.SettingsForLocationWithClosure(ctx, location)
 	if err != nil {
 		return settings, err
 	}

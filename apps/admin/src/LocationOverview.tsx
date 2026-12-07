@@ -9,7 +9,7 @@ const locations = [
   { code: "podbara", name: "Подбара", address: "Temerinska 44" },
 ] as const;
 
-type Hours = { schedule: ScheduleDay[]; closed_today?: boolean };
+type Hours = { schedule: ScheduleDay[]; manually_closed?: boolean };
 type Channel = "delivery" | "pickup" | "booking";
 const channels = [["delivery", "Доставка"], ["pickup", "Самовывоз"], ["booking", "Бронь"]] as const;
 type ChannelSettings = Partial<Record<Channel, boolean>>;
@@ -77,14 +77,14 @@ export function LocationOverview({ api, withAuth, weekday, globalClosure, onSche
     }
   }
 
-  async function changeToday(code: MenuLocationCode, name: string, closed: boolean) {
+  async function changeClosure(code: MenuLocationCode, name: string, closed: boolean) {
     setBusy(code);
     setNotice("");
     try {
       if (closed && !(await confirmClose(name))) return;
       const result = await withAuth((token) => api.setLocationDayOff(token, code, closed));
       setHours((current) => ({ ...current, [code]: { ...current[code]!, ...result } }));
-      setNotice(closed ? `${name} · выходной сегодня` : `${name} · снова по графику`);
+      setNotice(closed ? `${name} · точка закрыта` : `${name} · снова по графику`);
     } catch {
       setNotice("Не удалось изменить режим работы. Попробуйте ещё раз.");
     } finally {
@@ -99,22 +99,22 @@ export function LocationOverview({ api, withAuth, weekday, globalClosure, onSche
       {locations.map(({ code, name, address }) => {
         const current = hours[code];
         const today = current?.schedule.find((day) => day.day_of_week === weekday);
-        const closed = current?.closed_today === true;
+        const closed = current?.manually_closed === true;
         const off = closed || today?.closed;
         return <article className="location-card" key={code}>
           <header><h3>{name}</h3><p>{address}</p></header>
           <div className={`location-hours${off ? " is-off" : ""}`}>
             <CalendarClock size={20} aria-hidden="true" />
-            <div><span>Сегодня</span><strong>{off ? "Выходной" : today ? `${today.open_time}–${today.close_time}` : "—"}</strong>
+            <div><span>{closed ? "Режим работы" : "Сегодня"}</span><strong>{closed ? "Закрыта вручную" : off ? "Выходной" : today ? `${today.open_time}–${today.close_time}` : "—"}</strong>
               {!off && today && <small>Заказы до {today.order_cutoff_time}</small>}
             </div>
           </div>
           <div className="location-actions">
             <button type="button" onClick={() => onSchedule(code)}>Изменить график</button>
-            <button type="button" className={closed ? "location-reopen" : "location-close"} disabled={Boolean(busy) || !current || (!closed && today?.closed)}
-              onClick={() => void changeToday(code, name, !closed)}>
+            <button type="button" className={closed ? "location-reopen" : "location-close"} disabled={Boolean(busy) || !current}
+              onClick={() => void changeClosure(code, name, !closed)}>
               {closed ? <DoorOpen size={17} aria-hidden="true" /> : <DoorClosed size={17} aria-hidden="true" />}
-              {closed ? "Вернуться к графику" : "Закрыть на сегодня"}
+              {closed ? "Открыть точку" : "Закрыть точку"}
             </button>
           </div>
           <div className="location-channels" aria-label={`Приём · ${name}`}>

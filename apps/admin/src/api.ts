@@ -232,8 +232,8 @@ export interface AdminApi {
   fulfillmentHealth(token: string): Promise<{ locations: FulfillmentHealth[] }>;
   deliveryLocation(token: string, code: MenuLocationCode): Promise<DeliveryLocationSettings>;
   updateDeliveryLocation(token: string, input: DeliveryLocationSettings): Promise<DeliveryLocationSettings>;
-  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[]; closed_today?: boolean }>;
-  setLocationDayOff(token: string, location: MenuLocationCode, closed: boolean): Promise<{ closed_today: boolean }>;
+  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[]; manually_closed?: boolean }>;
+  setLocationDayOff(token: string, location: MenuLocationCode, closed: boolean): Promise<{ manually_closed: boolean }>;
   setLocationDeliveryEnabled(token: string, location: MenuLocationCode, enabled: boolean): Promise<{ enabled: boolean }>;
   updateSchedule(token: string, schedule: ScheduleDay[], location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
   orders(token: string, filter?: { status?: string; q?: string; date?: string; location?: MenuLocationCode; limit?: number; offset?: number }, signal?: AbortSignal): Promise<AdminOrdersResponse>;
@@ -661,14 +661,12 @@ function demoApi(): AdminApi {
       return input;
     },
     async schedule(_token, location = "telep") {
-      const today = new Date().toLocaleDateString("sr-Latn-RS", { timeZone: "Europe/Belgrade" });
       return { schedule: location === "podbara" ? loadDemoPodbaraSchedule() : loadSettings().schedule || defaultSchedule(),
-        closed_today: localStorage.getItem("tk-admin-closed-" + location) === today };
+        manually_closed: localStorage.getItem("tk-admin-closed-" + location) === "true" };
     },
     async setLocationDayOff(_token, location, closed) {
-      const today = new Date().toLocaleDateString("sr-Latn-RS", { timeZone: "Europe/Belgrade" });
-      localStorage.setItem("tk-admin-closed-" + location, closed ? today : "");
-      return { closed_today: closed };
+      localStorage.setItem("tk-admin-closed-" + location, String(closed));
+      return { manually_closed: closed };
     },
     async setLocationDeliveryEnabled(token, location, enabled) {
       const settings = await this.deliveryLocation(token, location);

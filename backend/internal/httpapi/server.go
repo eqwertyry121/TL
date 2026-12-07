@@ -395,7 +395,7 @@ func (s *Server) locationRuntime(ctx context.Context, code string) (runtimeCache
 func (s *Server) runtimePayloadForLocation(ctx context.Context, location string) (core.Runtime, int, error) {
 	now := s.now().UTC()
 	started := time.Now()
-	settings, err := s.store.SettingsForLocationAt(ctx, location, now)
+	settings, err := s.store.SettingsForLocationWithClosure(ctx, location)
 	addServerTiming(ctx, "db", time.Since(started))
 	if err != nil {
 		return core.Runtime{}, 0, err
@@ -2039,12 +2039,12 @@ func (s *Server) adminSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	closed, err := s.store.LocationClosedToday(r.Context(), location, s.now())
+	closed, err := s.store.LocationManuallyClosed(r.Context(), location)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedule": days, "closed_today": closed})
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": days, "manually_closed": closed, "closed_today": closed})
 }
 
 func (s *Server) adminLocationDayOff(w http.ResponseWriter, r *http.Request) {
@@ -2066,7 +2066,7 @@ func (s *Server) adminLocationDayOff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidatePublicCache()
-	writeJSON(w, http.StatusOK, map[string]bool{"closed_today": *req.Closed})
+	writeJSON(w, http.StatusOK, map[string]bool{"manually_closed": *req.Closed, "closed_today": *req.Closed})
 }
 
 func (s *Server) adminLocationDeliveryEnabled(w http.ResponseWriter, r *http.Request) {

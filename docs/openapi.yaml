@@ -725,7 +725,7 @@ paths:
           description: Delivery settings saved for the specified location.
   /admin/location-day-off:
     put:
-      summary: Close or reopen one location for the current Belgrade date
+      summary: Close one location indefinitely or restore its schedule
       security:
         - bearerAuth: []
       requestBody:

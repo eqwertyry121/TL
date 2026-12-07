@@ -568,9 +568,9 @@ export function App() {
           <LocationOverview api={api} withAuth={withAuth} weekday={belgradeWeekday(dashboard.runtime.server_time)}
             globalClosure={settings.manual_day_off} onSchedule={openLocationSchedule}
             confirmClose={(name) => askConfirm({
-              title: `Закрыть на сегодня · ${name}?`,
-              message: "Новые заказы и брони на сегодня будут недоступны. Уже оформленные останутся в списках.",
-              confirmLabel: "Закрыть на сегодня",
+              title: `Закрыть точку · ${name}?`,
+              message: "Новые заказы и брони станут доступны после ручного открытия точки.",
+              confirmLabel: "Закрыть точку",
               variant: "danger",
             })}
           />
