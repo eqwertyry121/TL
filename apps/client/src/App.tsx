@@ -180,7 +180,10 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
   const checkoutOpen = Boolean(data.runtime?.accepting_orders);
   const activeOrder = data.orders.find((order) => !isTerminalOrderStatus(order.fulfillment_status));
   const allowConcurrentDevOrders = devSandbox && data.session?.telegram_user_id === 1048084234;
-  const dayOffBlocked = isDayOffRuntime(data.runtime) && (data.runtime?.reason === "manual_day_off" || route.name !== "booking") && !isOwnerTelegramId(data.session?.telegram_user_id) && !dayOffMenuVisible;
+  const locationDayOff = isLocationDayOff(data.runtime);
+  const dayOffBlocked = isDayOffRuntime(data.runtime) && !dayOffMenuVisible && (locationDayOff
+    ? ["menu", "cart", "checkout"].includes(route.name)
+    : !isOwnerTelegramId(data.session?.telegram_user_id));
   const paymentMethods = useMemo(() => checkoutPaymentMethods(data.runtime?.enabled_payments || []), [data.runtime?.enabled_payments]);
   const cashLocationRequired = data.runtime?.cash_location_required ?? true;
   const deliveryEnabled = data.runtime?.delivery_enabled === true;
@@ -953,7 +956,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
 
   if (publicInformationRoute) {
     return (
-      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff}>
+      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChangeLocation={chooseAnotherLocation}>
         <PublicInformation route={route} locale={locale} support={data.runtime?.support_text || "@Tako_Lako_N"} />
       </Shell>
     );
@@ -992,7 +995,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
         onSubmit={submitAddition}
       />
     ) : route.name === "cart" ? (
-      <Cart lines={cartLines} itemLookup={itemLookup} subtotal={subtotal} total={total} checkoutOpen={checkoutOpen} checkoutClosedLabel={checkoutClosedText(data.runtime, locale)} activeOrder={allowConcurrentDevOrders ? undefined : activeOrder} locale={locale} onSetLine={setLine} onRemoveLine={removeCartLine} />
+      <Cart lines={cartLines} itemLookup={itemLookup} subtotal={subtotal} total={total} checkoutOpen={checkoutOpen} checkoutClosedLabel={checkoutClosedText(data.runtime, locale, location)} activeOrder={allowConcurrentDevOrders ? undefined : activeOrder} locale={locale} onSetLine={setLine} onRemoveLine={removeCartLine} />
     ) : route.name === "checkout" ? (
       activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock order={activeOrder} locale={locale} /> : <Checkout
         lines={availableCartLines}
@@ -1001,7 +1004,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
         subtotal={subtotal}
         total={total}
         checkoutOpen={checkoutOpen}
-        checkoutClosedLabel={checkoutClosedText(data.runtime, locale)}
+        checkoutClosedLabel={checkoutClosedText(data.runtime, locale, location)}
         locale={locale}
         fulfillmentType={fulfillmentType}
         deliveryEnabled={deliveryEnabled}
@@ -1061,10 +1064,10 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
     );
 
   return (
-    <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff}>
+    <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChangeLocation={chooseAnotherLocation}>
       <div className="current-location">
         <span><strong>{reservationLocationName(location.code, locale, location.name)}</strong> · {location.address}</span>
-        <button type="button" disabled={submitting || additionSubmitting} onClick={() => { replaceRoute({ name: "menu" }); onChangeLocation(); }}>{locationCopy(locale).change}</button>
+        <button type="button" disabled={submitting || additionSubmitting} onClick={chooseAnotherLocation}>{locationCopy(locale).change}</button>
       </div>
       {error && (
         <div className="notice error">
@@ -1072,7 +1075,7 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
           <span>{error}</span>
         </div>
       )}
-      {route.name === "menu" && data.runtime?.delivery_enabled === false && (
+      {route.name === "menu" && !locationDayOff && data.runtime?.delivery_enabled === false && (
         <div className="closed-banner" role="status">{ui.deliveryTemporarilyClosed}</div>
       )}
       {route.name === "menu" && !data.session && !devSandbox && <OpenInTelegramCard locale={locale} />}
@@ -1095,6 +1098,11 @@ function ClientMiniApp({ location, onChangeLocation }: { location: RestaurantLoc
   function viewMenuDuringDayOff() {
     setDayOffMenuVisible(true);
     navigate({ name: "menu" });
+  }
+
+  function chooseAnotherLocation() {
+    replaceRoute({ name: "menu" });
+    onChangeLocation();
   }
 }
 
@@ -1229,6 +1237,8 @@ function Shell({
   session,
   dayOffOverlayOpen = false,
   onViewMenu,
+  location,
+  onChangeLocation,
   onLocale,
 }: {
   children: React.ReactNode;
@@ -1240,6 +1250,8 @@ function Shell({
   session?: Session | null;
   dayOffOverlayOpen?: boolean;
   onViewMenu?: () => void;
+  location?: RestaurantLocation;
+  onChangeLocation?: () => void;
   onLocale: (locale: Locale) => void;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -1247,13 +1259,14 @@ function Shell({
   const isRoot = route.name === "menu";
   const showLocale = isRoot || isPublicInformationRoute(route);
   const showClosedBanner = runtime && !runtime.accepting_orders && !dayOffOverlayOpen;
+  const branchHoliday = location && isLocationDayOff(runtime) ? location : undefined;
   const orderHours = runtime?.order_open_time && runtime.order_cutoff_time
     ? `${runtime.order_open_time}–${runtime.order_cutoff_time}`
     : "10:00–21:00";
 
   return (
     <div className={dayOffOverlayOpen ? "app-shell is-day-off-blocked" : "app-shell"}>
-      <header className="app-header">
+      <header className="app-header" inert={dayOffOverlayOpen}>
         <div className="top-row">
           <div className="header-main">
             {!isRoot && (
@@ -1286,7 +1299,12 @@ function Shell({
             )}
           </div>
         </div>
-        {showClosedBanner && <div className="closed-banner">{checkoutClosedText(runtime, locale)}</div>}
+        {showClosedBanner && (branchHoliday
+          ? <div className="closed-banner branch-day-banner" role="status">
+            <Icon name="location" size={20} />
+            <strong>{locationDayOffTitle(branchHoliday, locale)}</strong>
+          </div>
+          : <div className="closed-banner">{checkoutClosedText(runtime, locale)}</div>)}
         <nav className="nav">
           <a className={route.name === "menu" ? "active" : ""} href="#/">
             {t(locale, "menu")}
@@ -1325,30 +1343,44 @@ function Shell({
 			</div>,
 			document.body,
 		)}
-      <main className="app-content" aria-hidden={dayOffOverlayOpen ? "true" : undefined}>{children}</main>
-      {dayOffOverlayOpen && onViewMenu && <DayOffOverlay locale={locale} runtime={runtime} onViewMenu={onViewMenu} />}
+      <main className="app-content" inert={dayOffOverlayOpen}>{children}</main>
+      {dayOffOverlayOpen && onViewMenu && <DayOffOverlay locale={locale} runtime={runtime} onViewMenu={onViewMenu} location={branchHoliday} onChangeLocation={onChangeLocation} />}
     </div>
   );
 }
 
-function DayOffOverlay({ locale, runtime, onViewMenu }: { locale: Locale; runtime?: AppData["runtime"]; onViewMenu: () => void }) {
+function DayOffOverlay({ locale, runtime, onViewMenu, location, onChangeLocation }: {
+  locale: Locale;
+  runtime?: AppData["runtime"];
+  onViewMenu: () => void;
+  location?: RestaurantLocation;
+  onChangeLocation?: () => void;
+}) {
   const nextOpening = formatNextOpening(runtime?.next_opening, locale, runtime?.timezone);
-  const title = dayOffTitle(runtime, locale);
+  const title = location ? locationDayOffTitle(location, locale) : dayOffTitle(runtime, locale);
 
   return (
     <div className="day-off-overlay" role="dialog" aria-modal="true" aria-labelledby="day-off-title">
-      <section className="day-off-card">
-        <span className="day-off-kicker">Tako Lako</span>
+      <section className={location ? "day-off-card branch-day-card" : "day-off-card"}>
+        {location
+          ? <span className="branch-day-address"><Icon name="location" size={18} />{location.address}</span>
+          : <span className="day-off-kicker">Tako Lako</span>}
         <h1 id="day-off-title">{title}</h1>
-        <p>{t(locale, "dayOffMessage")}</p>
+        <p>{location ? (locale === "ru" ? "Заказы не принимаем." : locale === "sr" ? "Ne primamo porudžbine." : "We’re not taking orders.") : t(locale, "dayOffMessage")}</p>
         {nextOpening && (
           <small className="next-opening">
             <span>{t(locale, "nextOpening")}</span> <strong>{nextOpening}</strong>
           </small>
         )}
         <div className="day-off-actions">
-          <a className="day-off-booking" href="#/booking">{bookingCopy(locale).title}</a>
-          <button className="day-off-menu" type="button" onClick={onViewMenu}>{t(locale, "viewMenu")}</button>
+          {location && onChangeLocation
+            ? <button className="primary branch-day-change" type="button" autoFocus onClick={onChangeLocation}>
+              {locationCopy(locale).change}<Icon name="chevron-right" size={18} />
+            </button>
+            : <a className="day-off-booking" href="#/booking">{bookingCopy(locale).title}</a>}
+          <button className="day-off-menu" type="button" onClick={onViewMenu}>
+            {location ? (locale === "ru" ? "Закрыть" : locale === "sr" ? "Zatvori" : "Close") : t(locale, "viewMenu")}
+          </button>
         </div>
       </section>
     </div>
@@ -2517,7 +2549,8 @@ function timeHHMM(value: string): string {
   }).format(new Date(value));
 }
 
-function checkoutClosedText(runtime: Runtime | undefined, locale: Locale): string {
+function checkoutClosedText(runtime: Runtime | undefined, locale: Locale, location?: RestaurantLocation): string {
+  if (location && isLocationDayOff(runtime)) return locationDayOffTitle(location, locale);
   const openTime = runtime?.order_open_time;
   const cutoffTime = runtime?.order_cutoff_time;
   if (runtime?.reason !== "schedule_closed" || !openTime || !cutoffTime) {
@@ -3088,7 +3121,11 @@ function recommendationBadgeForItem(item: MenuItem, locale: Locale): string | un
 }
 
 function isDayOffRuntime(runtime?: AppData["runtime"]): boolean {
-  return Boolean(runtime && !runtime.accepting_orders && ["manual_day_off", "weekly_day_off", "location_day_off"].includes(runtime.reason));
+  return isLocationDayOff(runtime) || Boolean(runtime && !runtime.accepting_orders && runtime.reason === "manual_day_off");
+}
+
+function isLocationDayOff(runtime?: AppData["runtime"]): boolean {
+  return Boolean(runtime && !runtime.accepting_orders && ["weekly_day_off", "location_day_off"].includes(runtime.reason));
 }
 
 function formatNextOpening(value: string | undefined, locale: Locale, timezone = "Europe/Belgrade"): string {
@@ -3150,6 +3187,13 @@ function dayOffTitle(runtime: AppData["runtime"] | undefined, locale: Locale): s
   const title = (runtime?.day_off_banner || "").trim();
   if (locale !== "ru" || !title || /^\?+$/.test(title)) return t(locale, "closed");
   return title;
+}
+
+function locationDayOffTitle(location: RestaurantLocation, locale: Locale): string {
+  const name = reservationLocationName(location.code, locale, location.name);
+  if (locale === "ru") return `Сегодня в ${location.code === "podbara" ? "Подбаре" : "Телепе"} выходной`;
+  if (locale === "sr") return `${name} danas ne radi`;
+  return `${name} is closed today`;
 }
 
 function profileLabel(profile: Pick<Session, "telegram_user_id" | "username" | "first_name">): string {

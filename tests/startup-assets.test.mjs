@@ -129,6 +129,16 @@ test("client day-off overlay lets customers browse the current menu without open
   assertIncludes(overlay, 't(locale, "viewMenu")');
 });
 
+test("the location holiday names the branch and can be dismissed", () => {
+  const source = readSource("apps/client/src/App.tsx");
+  assertIncludes(source, '["weekly_day_off", "location_day_off"]');
+  assertIncludes(source, 'location.code === "podbara" ? "Подбаре" : "Телепе"');
+  assertIncludes(source, '"Заказы не принимаем."');
+  assertIncludes(source, 'onClick={onChangeLocation}');
+  assertIncludes(source, 'onClick={onViewMenu}');
+  assertIncludes(source, '"Закрыть"');
+});
+
 test("client shows combos inline without a separate transition control", () => {
   const source = readSource("apps/client/src/App.tsx");
   const styles = readSource("apps/client/src/styles.css");
