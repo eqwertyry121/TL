@@ -1356,7 +1356,7 @@ function DayOffOverlay({ locale, runtime, onViewMenu, location, onChangeLocation
   location?: RestaurantLocation;
   onChangeLocation?: () => void;
 }) {
-  const nextOpening = formatNextOpening(runtime?.next_opening, locale, runtime?.timezone);
+  const nextOpening = location ? "" : formatNextOpening(runtime?.next_opening, locale, runtime?.timezone);
   const title = location ? locationDayOffTitle(location, locale) : dayOffTitle(runtime, locale);
 
   return (

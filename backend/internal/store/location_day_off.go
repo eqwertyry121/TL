@@ -13,14 +13,14 @@ func belgradeDate(now time.Time) string {
 	return now.In(loc).Format(time.DateOnly)
 }
 
-func locationClosedOn(ctx context.Context, q staffQueryer, location, date string) (bool, error) {
+func locationManuallyClosed(ctx context.Context, q staffQueryer, location string) (bool, error) {
 	var closed bool
-	err := q.QueryRow(ctx, `SELECT COALESCE(closed_on=$2::text::date, false) FROM reservation_locations WHERE code=$1`, location, date).Scan(&closed)
+	err := q.QueryRow(ctx, `SELECT manually_closed FROM reservation_locations WHERE code=$1`, location).Scan(&closed)
 	return closed, err
 }
 
-func (s *Store) LocationClosedToday(ctx context.Context, location string, now time.Time) (bool, error) {
-	return locationClosedOn(ctx, s.pool, location, belgradeDate(now))
+func (s *Store) LocationManuallyClosed(ctx context.Context, location string) (bool, error) {
+	return locationManuallyClosed(ctx, s.pool, location)
 }
 
 func (s *Store) SetLocationDayOff(ctx context.Context, sess core.Session, location string, closed bool, now time.Time) error {
@@ -34,14 +34,15 @@ func (s *Store) SetLocationDayOff(ctx context.Context, sess core.Session, locati
 	defer rollback(ctx, tx)
 	date := belgradeDate(now)
 	var before bool
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(closed_on=$2::text::date, false)
-		FROM reservation_locations WHERE code=$1 FOR UPDATE`, location, date).Scan(&before); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT manually_closed
+		FROM reservation_locations WHERE code=$1 FOR UPDATE`, location).Scan(&before); err != nil {
 		return err
 	}
 	if before == closed {
 		return tx.Commit(ctx)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE reservation_locations SET closed_on=CASE WHEN $2 THEN $3::text::date END WHERE code=$1`, location, closed, date); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE reservation_locations
+		SET manually_closed=$2, closed_on=CASE WHEN $2 THEN $3::text::date END WHERE code=$1`, location, closed, date); err != nil {
 		return err
 	}
 	if err := bumpRuntimeRevisionTx(ctx, tx); err != nil {
@@ -54,11 +55,11 @@ func (s *Store) SetLocationDayOff(ctx context.Context, sess core.Session, locati
 	return tx.Commit(ctx)
 }
 
-func (s *Store) SettingsForLocationAt(ctx context.Context, location string, now time.Time) (core.Settings, error) {
+func (s *Store) SettingsForLocationWithClosure(ctx context.Context, location string) (core.Settings, error) {
 	settings, err := s.SettingsForLocation(ctx, location)
 	if err != nil {
 		return settings, err
 	}
-	settings.LocationDayOff, err = s.LocationClosedToday(ctx, location, now)
+	settings.LocationDayOff, err = s.LocationManuallyClosed(ctx, location)
 	return settings, err
 }

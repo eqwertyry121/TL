@@ -628,7 +628,7 @@ func (s *Store) PickupSlotsForLocation(ctx context.Context, sess core.Session, n
 	if err != nil {
 		return core.PickupSlots{}, err
 	}
-	settings, err := s.SettingsForLocationAt(ctx, location, now)
+	settings, err := s.SettingsForLocationWithClosure(ctx, location)
 	if err != nil {
 		return core.PickupSlots{}, err
 	}
@@ -700,7 +700,7 @@ func (s *Store) DeliverySlotsForLocation(ctx context.Context, sess core.Session,
 	if err != nil {
 		return core.DeliverySlots{}, err
 	}
-	settings, err := s.DeliveryOrderSettings(ctx, location, now)
+	settings, err := s.DeliveryOrderSettings(ctx, location)
 	if err != nil {
 		return core.DeliverySlots{}, err
 	}
@@ -2793,14 +2793,13 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if err != nil {
 		return core.Order{}, err
 	}
-	today := belgradeDate(now)
 	if fulfillmentType == core.FulfillmentDelivery {
 		delivery, err := loadDeliveryLocation(ctx, tx, menuLocation, true)
 		if err != nil {
 			return core.Order{}, err
 		}
 		settings = applyDeliveryLocation(settings, delivery)
-		settings.LocationDayOff = delivery.closedOn == today
+		settings.LocationDayOff = delivery.manuallyClosed
 		dispatch = delivery.DispatchAddress
 		if !settings.DeliveryEnabled {
 			return core.Order{}, core.ErrDeliveryUnavailable
@@ -2812,8 +2811,8 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	pickupAddress := ""
 	if fulfillmentType == core.FulfillmentPickup {
 		var pickupOpen bool
-		err := tx.QueryRow(ctx, `SELECT address, pickup_open, COALESCE(closed_on=$2::text::date,false)
-			FROM reservation_locations WHERE code=$1 FOR SHARE`, pickupLocation, today).Scan(&pickupAddress, &pickupOpen, &settings.LocationDayOff)
+		err := tx.QueryRow(ctx, `SELECT address, pickup_open, manually_closed
+			FROM reservation_locations WHERE code=$1 FOR SHARE`, pickupLocation).Scan(&pickupAddress, &pickupOpen, &settings.LocationDayOff)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Order{}, core.ErrInvalidInput
 		}

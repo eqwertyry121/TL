@@ -134,6 +134,7 @@ test("the location holiday names the branch and can be dismissed", () => {
   assertIncludes(source, '["weekly_day_off", "location_day_off"]');
   assertIncludes(source, 'location.code === "podbara" ? "Подбаре" : "Телепе"');
   assertIncludes(source, '"Заказы не принимаем."');
+  assertIncludes(source, 'const nextOpening = location ? ""');
   assertIncludes(source, 'onClick={onChangeLocation}');
   assertIncludes(source, 'onClick={onViewMenu}');
   assertIncludes(source, '"Закрыть"');
