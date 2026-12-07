@@ -41,7 +41,7 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 			DROP CONSTRAINT reservations_guests_check,
 			ADD CONSTRAINT reservations_guests_check CHECK (guests BETWEEN 1 AND 20);
 		DROP TABLE reservation_locations;
-		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql', '068_location_business_schedule.sql');
+		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql', '068_location_business_schedule.sql', '070_location_day_off.sql');
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +52,55 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 	after, err := st.ActiveReservation(ctx, client, now)
 	if err != nil || after == nil || after.ID != booking.ID || after.LocationCode != "telep" || after.TableID == nil || *after.TableID != *booking.TableID {
 		t.Fatalf("legacy booking changed during migration: before=%+v after=%+v err=%v", booking, after, err)
+	}
+}
+
+func TestLocationDayOffEndsAtBelgradeMidnight(t *testing.T) {
+	ctx := context.Background()
+	st, pool := newIntegrationStore(t, ctx)
+	defer pool.Close()
+	admin := bootstrapOwnerSession(t, ctx, st)
+	client := clientSession(t, ctx, st, clientTelegramID+2203)
+	now := time.Date(2026, 8, 18, 10, 0, 0, 0, time.UTC)
+	if err := st.SetLocationDayOff(ctx, client, "podbara", true, now); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("client can close a location: %v", err)
+	}
+	if err := st.SetLocationDeliveryEnabled(ctx, admin, "podbara", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLocationDayOff(ctx, admin, "podbara", true, now); err != nil {
+		t.Fatal(err)
+	}
+	pickup, err := st.PickupSlotsForLocation(ctx, client, now, "podbara")
+	if err != nil || len(pickup.Slots) != 0 {
+		t.Fatalf("closed location has pickup slots: %+v, %v", pickup, err)
+	}
+	delivery, err := st.DeliverySlotsForLocation(ctx, client, now, "podbara")
+	if err != nil || delivery.ASAP != nil {
+		t.Fatalf("closed location has delivery slots: %+v, %v", delivery, err)
+	}
+	telep, err := st.PickupSlotsForLocation(ctx, client, now, "telep")
+	if err != nil || len(telep.Slots) == 0 {
+		t.Fatalf("other location lost pickup slots: %+v, %v", telep, err)
+	}
+	booking, err := st.ReservationAvailability(ctx, client, "podbara", 2, now)
+	if err != nil || len(booking.Days) < 2 || len(booking.Days[0].Minutes) != 0 || len(booking.Days[1].Minutes) == 0 {
+		t.Fatalf("only today's reservations should disappear: %+v, %v", booking, err)
+	}
+	if _, err := st.CreateReservation(ctx, client, store.CreateReservationInput{
+		LocationCode: "podbara", Date: "2026-08-18", StartHour: 18, Guests: 2,
+	}, "closed-podbara", now); !errors.Is(err, core.ErrReservationLocationClosed) {
+		t.Fatalf("stale booking request wasn't blocked: %v", err)
+	}
+	if closed, err := st.LocationClosedToday(ctx, "podbara", now.Add(12*time.Hour)); err != nil || closed {
+		t.Fatalf("closure persisted past Belgrade midnight: %v, %v", closed, err)
+	}
+	if err := st.SetLocationDayOff(ctx, admin, "podbara", false, now); err != nil {
+		t.Fatal(err)
+	}
+	delivery, err = st.DeliverySlotsForLocation(ctx, client, now, "podbara")
+	if err != nil || delivery.ASAP == nil {
+		t.Fatalf("reopening changed the delivery preference: %+v, %v", delivery, err)
 	}
 }
 

@@ -628,7 +628,7 @@ func (s *Store) PickupSlotsForLocation(ctx context.Context, sess core.Session, n
 	if err != nil {
 		return core.PickupSlots{}, err
 	}
-	settings, err := s.SettingsForLocation(ctx, location)
+	settings, err := s.SettingsForLocationAt(ctx, location, now)
 	if err != nil {
 		return core.PickupSlots{}, err
 	}
@@ -700,7 +700,7 @@ func (s *Store) DeliverySlotsForLocation(ctx context.Context, sess core.Session,
 	if err != nil {
 		return core.DeliverySlots{}, err
 	}
-	settings, err := s.DeliveryOrderSettings(ctx, location)
+	settings, err := s.DeliveryOrderSettings(ctx, location, now)
 	if err != nil {
 		return core.DeliverySlots{}, err
 	}
@@ -2793,12 +2793,14 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if err != nil {
 		return core.Order{}, err
 	}
+	today := belgradeDate(now)
 	if fulfillmentType == core.FulfillmentDelivery {
 		delivery, err := loadDeliveryLocation(ctx, tx, menuLocation, true)
 		if err != nil {
 			return core.Order{}, err
 		}
 		settings = applyDeliveryLocation(settings, delivery)
+		settings.LocationDayOff = delivery.closedOn == today
 		dispatch = delivery.DispatchAddress
 		if !settings.DeliveryEnabled {
 			return core.Order{}, core.ErrDeliveryUnavailable
@@ -2807,13 +2809,11 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 			return core.Order{}, core.ErrInvalidInput
 		}
 	}
-	if err := orderScheduleError(now, settings); err != nil {
-		return core.Order{}, err
-	}
 	pickupAddress := ""
 	if fulfillmentType == core.FulfillmentPickup {
 		var pickupOpen bool
-		err := tx.QueryRow(ctx, `SELECT address, pickup_open FROM reservation_locations WHERE code=$1 FOR UPDATE`, pickupLocation).Scan(&pickupAddress, &pickupOpen)
+		err := tx.QueryRow(ctx, `SELECT address, pickup_open, COALESCE(closed_on=$2::text::date,false)
+			FROM reservation_locations WHERE code=$1 FOR SHARE`, pickupLocation, today).Scan(&pickupAddress, &pickupOpen, &settings.LocationDayOff)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Order{}, core.ErrInvalidInput
 		}
@@ -2823,6 +2823,9 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 		if !pickupOpen {
 			return core.Order{}, core.ErrPickupUnavailable
 		}
+	}
+	if err := orderScheduleError(now, settings); err != nil {
+		return core.Order{}, err
 	}
 
 	if !input.AllowConcurrentActiveOrders {
@@ -3238,7 +3241,7 @@ func orderScheduleError(now time.Time, settings core.Settings) error {
 	if accept.OK {
 		return nil
 	}
-	if accept.Reason == "manual_day_off" {
+	if accept.Reason == "manual_day_off" || accept.Reason == "location_day_off" {
 		return core.ErrManualDayOff
 	}
 	return core.ErrRestaurantClosed

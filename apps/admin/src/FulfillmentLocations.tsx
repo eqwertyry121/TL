@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { MenuLocationCode, ReservationLocation, StaffMember } from "@tk-delivery/api-client/generated";
+import type { MenuLocationCode, StaffMember } from "@tk-delivery/api-client/generated";
 import type { AdminApi, DeliveryLocationSettings, FulfillmentHealth } from "./api";
 
 const locations = ["telep", "podbara"] as const;
@@ -8,7 +8,6 @@ type WithAuth = <T>(action: (token: string) => Promise<T>) => Promise<T>;
 
 export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAuth: WithAuth }) {
   const [delivery, setDelivery] = useState<DeliveryLocationSettings[]>([]);
-  const [booking, setBooking] = useState<ReservationLocation[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [health, setHealth] = useState<FulfillmentHealth[]>([]);
   const [draft, setDraft] = useState<DeliveryLocationSettings>();
@@ -21,12 +20,10 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
     let active = true;
     withAuth((token) => Promise.all([
       Promise.all(locations.map((code) => api.deliveryLocation(token, code))),
-      api.reservationLocations(token),
       api.staff(token),
-    ])).then(([settings, reservations, employees]) => {
+    ])).then(([settings, employees]) => {
       if (!active) return;
       setDelivery(settings);
-      setBooking(reservations.locations);
       setStaff(employees.staff.filter((member) => member.role === "KITCHEN" && member.active));
       setLoadError("");
     }).catch(() => {
@@ -70,20 +67,14 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
   return <section className="stack" aria-label="Управление точками">
     {delivery.map((entry) => {
       const code = entry.location;
-      const point = booking.find((location) => location.code === code);
       const editing = draft?.location === code;
       return <article className="panel stack" key={code}>
         <h2>{names[code]}</h2>
-        <p className="muted">{point?.address}</p>
         {health.filter((row) => row.location === code).map((row) => <p key={row.fulfillment_type}>
           {row.fulfillment_type === "delivery" ? `Доставка · отменено за 30 дней: ${row.cancelled}` :
             `Самовывоз · просрочено: готовность ${row.waiting_ready}, выдача ${row.waiting_pickup}. Поздние отметки за 30 дней: готово ${row.late_ready}, забрано ${row.late_pickup}. Отменено: ${row.cancelled}.`}
         </p>)}
         <div className="actions">
-          <button type="button" disabled={busy || editing} onClick={() => saveDelivery({ ...entry, enabled: !entry.enabled })}>
-            {entry.enabled ? "Приостановить доставку" : "Включить доставку"}
-          </button>
-          {point && <span>Самовывоз {point.pickup_open ? "открыт" : "закрыт"} · Бронь {point.is_open ? "открыта" : "закрыта"}</span>}
           <button type="button" onClick={() => setDraft(editing ? undefined : entry)}>{editing ? "Закрыть настройки" : "Настройки доставки"}</button>
         </div>
         {editing && <form className="stack" onSubmit={(event) => { event.preventDefault(); saveDelivery(draft); }}>

@@ -134,6 +134,7 @@ type Settings struct {
 	Timezone                      string        `json:"timezone"`
 	Currency                      string        `json:"currency"`
 	ManualDayOff                  bool          `json:"manual_day_off"`
+	LocationDayOff                bool          `json:"-"`
 	DayOffBanner                  string        `json:"day_off_banner"`
 	FlatDeliveryFeeMinor          int           `json:"flat_delivery_fee_minor"`
 	DeliveryMinimumOrderMinor     int           `json:"delivery_minimum_order_minor"`

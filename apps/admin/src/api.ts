@@ -232,7 +232,9 @@ export interface AdminApi {
   fulfillmentHealth(token: string): Promise<{ locations: FulfillmentHealth[] }>;
   deliveryLocation(token: string, code: MenuLocationCode): Promise<DeliveryLocationSettings>;
   updateDeliveryLocation(token: string, input: DeliveryLocationSettings): Promise<DeliveryLocationSettings>;
-  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
+  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[]; closed_today?: boolean }>;
+  setLocationDayOff(token: string, location: MenuLocationCode, closed: boolean): Promise<{ closed_today: boolean }>;
+  setLocationDeliveryEnabled(token: string, location: MenuLocationCode, enabled: boolean): Promise<{ enabled: boolean }>;
   updateSchedule(token: string, schedule: ScheduleDay[], location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
   orders(token: string, filter?: { status?: string; q?: string; date?: string; location?: MenuLocationCode; limit?: number; offset?: number }, signal?: AbortSignal): Promise<AdminOrdersResponse>;
   order(token: string, id: string): Promise<Order>;
@@ -400,6 +402,8 @@ function realApi(baseURL: string, appEnv: string): AdminApi {
     deliveryLocation: (token, code) => get(`${baseURL}/api/v1/admin/delivery-location?location=${code}`, token),
     updateDeliveryLocation: (token, input) => put(`${baseURL}/api/v1/admin/delivery-location`, input, token),
     schedule: (token, location = "telep") => get(`${baseURL}/api/v1/admin/schedule?location=${location}`, token),
+    setLocationDayOff: (token, location, closed) => put(`${baseURL}/api/v1/admin/location-day-off`, { location, closed }, token),
+    setLocationDeliveryEnabled: (token, location, enabled) => put(`${baseURL}/api/v1/admin/location-delivery-enabled`, { location, enabled }, token),
     updateSchedule: (token, schedule, location = "telep") => put(`${baseURL}/api/v1/admin/schedule?location=${location}`, { schedule }, token),
     orders: (token, filter = {}, signal) => fetchAdminOrders(baseURL, token, filter, signal),
     order: (token, id) => get(`${baseURL}/api/v1/admin/orders/${id}`, token),
@@ -656,8 +660,20 @@ function demoApi(): AdminApi {
       localStorage.setItem("tk-admin-delivery-" + input.location, JSON.stringify(input));
       return input;
     },
-    async schedule(_token, location) {
-      return { schedule: location === "podbara" ? loadDemoPodbaraSchedule() : loadSettings().schedule || defaultSchedule() };
+    async schedule(_token, location = "telep") {
+      const today = new Date().toLocaleDateString("sr-Latn-RS", { timeZone: "Europe/Belgrade" });
+      return { schedule: location === "podbara" ? loadDemoPodbaraSchedule() : loadSettings().schedule || defaultSchedule(),
+        closed_today: localStorage.getItem("tk-admin-closed-" + location) === today };
+    },
+    async setLocationDayOff(_token, location, closed) {
+      const today = new Date().toLocaleDateString("sr-Latn-RS", { timeZone: "Europe/Belgrade" });
+      localStorage.setItem("tk-admin-closed-" + location, closed ? today : "");
+      return { closed_today: closed };
+    },
+    async setLocationDeliveryEnabled(token, location, enabled) {
+      const settings = await this.deliveryLocation(token, location);
+      await this.updateDeliveryLocation(token, { ...settings, enabled });
+      return { enabled };
     },
     async updateSchedule(_token, schedule, location) {
       if (location === "podbara") {
@@ -835,6 +851,8 @@ function unconfiguredApi(): AdminApi {
     deliveryLocation: fail,
     updateDeliveryLocation: fail,
     schedule: fail,
+    setLocationDayOff: fail,
+    setLocationDeliveryEnabled: fail,
     updateSchedule: fail,
     orders: fail,
     order: fail,

@@ -152,6 +152,13 @@ func (s *Store) CreateReservation(ctx context.Context, sess core.Session, input 
 	if !location.IsOpen {
 		return core.Reservation{}, core.ErrReservationLocationClosed
 	}
+	closed, err := locationClosedOn(ctx, tx, location.Code, input.Date)
+	if err != nil {
+		return core.Reservation{}, err
+	}
+	if closed {
+		return core.Reservation{}, core.ErrReservationLocationClosed
+	}
 	if input.StartMinute == nil && location.Duration%60 != 0 {
 		return core.Reservation{}, core.ErrReservationClientOutdated
 	}

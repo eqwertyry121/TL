@@ -1,4 +1,5 @@
 import { FulfillmentLocations } from "./FulfillmentLocations";
+import { LocationOverview } from "./LocationOverview";
 import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, MenuLocationCode, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
 import { isComboCategory, reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
@@ -56,7 +57,6 @@ const mobileTabs = navItems(["home", "orders", "reservations", "menu"]);
 const moreTabs = navItems(["schedule", "analytics", "settings", "audit"]);
 const moreTabIds = new Set<AdminTab>(moreTabs.map((entry) => entry.id));
 
-const quickSchedule = { open_time: "10:00", order_cutoff_time: "21:00", close_time: "22:00" };
 type AdminActionOptions = { reload?: boolean; refreshDashboard?: boolean; successMessage?: string };
 type AdminActionRunner = <T>(action: (authToken: string) => Promise<T>, options?: AdminActionOptions) => Promise<T | undefined>;
 type AdminLoadKey = "dashboard" | "menu" | "settings" | "schedule" | "orders" | "reservations" | "reservationLocations" | "analytics" | "audit";
@@ -106,7 +106,7 @@ export function App() {
   const [orders, setOrders] = useState<Order[]>([]);
 	const [reservations, setReservations] = useState<Reservation[]>([]);
 	const [reservationLocations, setReservationLocations] = useState<ReservationLocation[]>([]);
-	const [updatingLocation, setUpdatingLocation] = useState("");
+
 	const [reservationAlerts, setReservationAlerts] = useState<Reservation[]>([]);
 	const [reservationFocusDate, setReservationFocusDate] = useState("");
   const [ordersPage, setOrdersPage] = useState<AdminOrdersPageState>({ limit: 20, offset: 0, has_more: false });
@@ -390,7 +390,7 @@ export function App() {
   }, [tab, token]);
 
   useEffect(() => {
-    if (!token || updatingLocation || (!ownerAccess && tab !== "reservations")) return undefined;
+    if (!token || (!ownerAccess && tab !== "reservations")) return undefined;
     const intervalMs = tab === "reservations" ? 10000 : 15000;
     return startVisiblePolling(async (signal) => {
       try {
@@ -405,7 +405,7 @@ export function App() {
         if (!signal.aborted && tab === "reservations") setError("Не удалось обновить брони");
       }
 		}, intervalMs, tab === "reservations");
-  }, [ownerAccess, tab, token, updatingLocation]);
+  }, [ownerAccess, tab, token]);
 
   async function run<T>(action: (authToken: string) => Promise<T>, options: AdminActionOptions = {}): Promise<T | undefined> {
     setError("");
@@ -434,12 +434,17 @@ export function App() {
     try {
       const response = await withAuth((authToken) => api.schedule(authToken, "podbara"));
       setPodbaraSchedule(response.schedule);
-      setScheduleLocation("podbara");
     } catch (err) {
       setError(errorText(err));
     } finally {
       setLoadingPodbaraSchedule(false);
     }
+  }
+
+  function openLocationSchedule(location: MenuLocationCode) {
+    setScheduleLocation(location);
+    openTab("schedule");
+    if (location === "podbara") void openPodbaraSchedule();
   }
 
   async function saveSchedule(next: ScheduleDay[], location: MenuLocationCode): Promise<ScheduleDay[]> {
@@ -556,54 +561,39 @@ export function App() {
 		catch (err) { setError(errorText(err)); return undefined; }
 	}
 
-	async function toggleReservationLocation(location: ReservationLocation) {
-		if (updatingLocation) return;
-		setUpdatingLocation(location.code);
-		const updated = await run((authToken) => api.setReservationLocation(authToken, location.code, !location.is_open), { reload: false, successMessage: location.is_open ? "Бронирование закрыто" : "Бронирование открыто" });
-		if (updated) setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item));
-		setUpdatingLocation("");
-	}
-
-	async function togglePickupLocation(location: ReservationLocation) {
-		if (updatingLocation) return;
-		setUpdatingLocation(location.code);
-		const updated = await run((authToken) => api.setPickupLocation(authToken, location.code, !location.pickup_open), { reload: false, successMessage: location.pickup_open ? "Самовывоз закрыт" : "Самовывоз открыт" });
-		if (updated) setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item));
-		setUpdatingLocation("");
-	}
-
   function renderActiveTab() {
     if (tab === "home") {
       return dashboard && settings ? (
         <>
-        <HomeTab
-          dashboard={dashboard}
-          settings={settings}
-          onDayOff={setDayOff}
-          onOpenOrders={openOrdersView}
-        />
-        <FulfillmentLocations api={api} withAuth={withAuth} />
+          <LocationOverview api={api} withAuth={withAuth} weekday={belgradeWeekday(dashboard.runtime.server_time)}
+            globalClosure={settings.manual_day_off} onSchedule={openLocationSchedule}
+            confirmClose={(name) => askConfirm({
+              title: `Закрыть на сегодня · ${name}?`,
+              message: "Новые заказы и брони на сегодня будут недоступны. Уже оформленные останутся в списках.",
+              confirmLabel: "Закрыть на сегодня",
+              variant: "danger",
+            })}
+          />
+          <HomeTab dashboard={dashboard} onOpenOrders={openOrdersView} />
         </>
       ) : <SectionSkeleton title="Главная" />;
     }
     if (tab === "orders") return <OrdersTab orders={orders} page={ordersPage} initialView={ordersInitialView} onLoad={loadOrders} onLoadOrder={loadOrderDetail} onAction={run} />;
-		if (tab === "reservations") return <ReservationsTab reservations={reservations} locations={reservationLocations} updatingLocation={updatingLocation} focusDate={reservationFocusDate} onToggleLocation={toggleReservationLocation} onTogglePickup={togglePickupLocation} onCancel={cancelBooking} onLoadDate={loadReservationsOnDate} onLoadSettings={loadReservationSettings} onAction={run} onLocationUpdated={(updated) => setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item))} />;
+		if (tab === "reservations") return <ReservationsTab reservations={reservations} locations={reservationLocations} focusDate={reservationFocusDate} onCancel={cancelBooking} onLoadDate={loadReservationsOnDate} onLoadSettings={loadReservationSettings} onAction={run} onLocationUpdated={(updated) => setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item))} />;
     if (tab === "menu") return <MenuTab menu={menu} onAction={run} />;
     if (tab === "schedule") {
       return schedule.length && dashboard && settings ? (
         <div className="stack">
           <div className="panel segmented" aria-label="График по точкам">
-            <button type="button" className={scheduleLocation === "telep" ? "active" : ""} aria-pressed={scheduleLocation === "telep"} disabled={loadingPodbaraSchedule} onClick={() => setScheduleLocation("telep")}>Телеп</button>
-            <button type="button" className={scheduleLocation === "podbara" ? "active" : ""} aria-pressed={scheduleLocation === "podbara"} disabled={loadingPodbaraSchedule} onClick={() => void openPodbaraSchedule()}>{loadingPodbaraSchedule ? "Загружаем…" : "Подбара"}</button>
+            <button type="button" className={scheduleLocation === "telep" ? "active" : ""} aria-pressed={scheduleLocation === "telep"} onClick={() => openLocationSchedule("telep")}>Телеп</button>
+            <button type="button" className={scheduleLocation === "podbara" ? "active" : ""} aria-pressed={scheduleLocation === "podbara"} disabled={loadingPodbaraSchedule} onClick={() => openLocationSchedule("podbara")}>Подбара</button>
           </div>
-          <ScheduleTab
+          {scheduleLocation === "podbara" && !podbaraSchedule.length ? <SectionSkeleton title="График Подбары" /> : <ScheduleTab
             key={scheduleLocation}
-            location={scheduleLocation}
             schedule={scheduleLocation === "podbara" ? podbaraSchedule : schedule}
-            runtime={dashboard.runtime}
-            manualDayOff={settings.manual_day_off}
+            today={belgradeWeekday(dashboard.runtime.server_time)}
             onSave={(days) => saveSchedule(days, scheduleLocation)}
-          />
+          />}
         </div>
       ) : <SectionSkeleton title="График" />;
     }
@@ -611,7 +601,15 @@ export function App() {
       return analytics ? <Suspense fallback={<SectionSkeleton title="Аналитика" />}><AnalyticsTab analytics={analytics} range={range} onRange={(next) => { setRange(next); void load(token, next); }} onExport={() => void exportAnalyticsCSV(range)} /></Suspense> : <SectionSkeleton title="Аналитика" />;
     }
     if (tab === "settings") {
-      return settings ? <SettingsTab settings={settings} demoMode={api.mode === "demo"} onSave={(input) => run((authToken) => api.updateSettings(authToken, input)).then(() => undefined)} /> : <SectionSkeleton title="Настройки" />;
+      return settings ? <div className="stack">
+        <details className="panel admin-disclosure"><summary>Доставка, доступ к кухням и статистика</summary><FulfillmentLocations api={api} withAuth={withAuth} /></details>
+        <details className="panel admin-disclosure"><summary>Остановить приём на обеих точках</summary>
+          <button className={settings.manual_day_off ? "primary" : "danger-button"} onClick={() => void setDayOff(!settings.manual_day_off)}>
+            {settings.manual_day_off ? "Возобновить приём" : "Остановить приём"}
+          </button>
+        </details>
+        <SettingsTab settings={settings} demoMode={api.mode === "demo"} onSave={(input) => run((authToken) => api.updateSettings(authToken, input)).then(() => undefined)} />
+      </div> : <SectionSkeleton title="Настройки" />;
     }
     if (tab === "audit") return <Suspense fallback={<SectionSkeleton title="Аудит" />}><AuditTab entries={audit} page={auditPage} onPageChange={loadAuditPage} /></Suspense>;
     return <SectionSkeleton title={activeItem.label} />;
@@ -632,7 +630,7 @@ export function App() {
             <h1>{activeItem.label}{import.meta.env.VITE_DEV_SANDBOX === "true" && <span className="dev-environment-badge">DEV</span>}</h1>
           </div>
           <div className="topbar-actions">
-            <RestaurantStatus dashboard={dashboard} loading={loading} />
+            {tab !== "home" && <RestaurantStatus dashboard={dashboard} loading={loading} />}
             <button className="profile-button" type="button" onClick={() => setMoreOpen(true)} aria-label="Открыть меню">
               <AdminAvatar session={session} />
               <MoreHorizontal size={18} />
@@ -869,82 +867,25 @@ function OwnerRoleSwitch({ activeRole }: { activeRole: Role }) {
   );
 }
 
-function HomeTab({
-  dashboard,
-  settings,
-  onDayOff,
-  onOpenOrders,
-}: {
+function HomeTab({ dashboard, onOpenOrders }: {
   dashboard: AdminDashboard;
-  settings: Settings;
-  onDayOff(enabled: boolean): Promise<void>;
   onOpenOrders(view: OrdersView): void;
 }) {
-  const accepting = dashboard.runtime.accepting_orders;
-  const notificationErrors = dashboard.notification_errors ?? [];
   const readyOrders = dashboard.out_for_delivery + dashboard.ready_for_pickup;
-  const activeOrders = dashboard.new_orders + readyOrders;
-  const averageCheck = dashboard.orders_today > 0 ? Math.round(dashboard.revenue_today_minor / dashboard.orders_today) : 0;
-  const orderWindow = dashboard.runtime.order_open_time && dashboard.runtime.order_cutoff_time
-    ? `${dashboard.runtime.order_open_time}–${dashboard.runtime.order_cutoff_time}`
-    : "по графику";
-  return (
-    <section className="home-dashboard">
-      <div className={`panel home-status ${accepting ? "is-open" : "is-closed"}`}>
-        <div>
-          <span className="status-dot-label"><span className="status-dot" /> {accepting ? "Приём открыт" : "Приём закрыт"}</span>
-          <h2>{accepting ? "Заказы принимаются" : "Заказы не принимаются"}</h2>
-          <p>{accepting ? `Сегодня ${orderWindow}` : `${compactRuntimeReason(dashboard.runtime.reason)} · ${orderWindow}`}</p>
-        </div>
-        <div className="home-status-actions">
-          <button className={settings.manual_day_off ? "primary" : "danger-button"} onClick={() => void onDayOff(!settings.manual_day_off)}>
-            {settings.manual_day_off ? "Возобновить приём" : "Остановить приём"}
-          </button>
-
-        </div>
-      </div>
-
-      <div className="home-section">
-        <div className="home-section-head">
-          <div>
-            <span className="home-kicker">Сейчас</span>
-            <h2>{activeOrders ? `${activeOrders} активных` : "Заказов нет"}</h2>
-            <p className="muted">{activeOrders ? "Нажмите на нужную очередь" : "Новые заказы появятся здесь"}</p>
-          </div>
-          <button type="button" onClick={() => onOpenOrders("active")}>Все заказы</button>
-        </div>
-        <div className="home-counters">
-          <button className="home-counter" type="button" onClick={() => onOpenOrders("new")}>
-            <span>На кухне</span>
-            <strong>{dashboard.new_orders}</strong>
-          </button>
-          <button className="home-counter" type="button" onClick={() => onOpenOrders("ready")}>
-            <span>Готово</span>
-            <strong>{readyOrders}</strong>
-            <small>Доставка {dashboard.out_for_delivery} · Самовывоз {dashboard.ready_for_pickup}</small>
-          </button>
-        </div>
-      </div>
-
-      <div className="panel today-card">
-        <span className="home-kicker">Сегодня</span>
-        <div className="today-metrics">
-          <div><span>Заказы</span><strong>{dashboard.orders_today}</strong></div>
-          <div><span>Выручка</span><strong>{money(dashboard.revenue_today_minor)}</strong></div>
-          <div><span>Средний чек</span><strong>{money(averageCheck)}</strong></div>
-        </div>
-      </div>
-
-      {notificationErrors.length > 0 && (
-        <div className="panel attention-card">
-          <h2>Нужно проверить</h2>
-          {notificationErrors.slice(0, 3).map((item) => <p key={item}>{item}</p>)}
-          {notificationErrors.length > 3 && <p className="muted">+ ещё {notificationErrors.length - 3}</p>}
-        </div>
-      )}
-
-    </section>
-  );
+  return <section className="home-section home-order-summary">
+    <div className="home-section-head">
+      <h2>Заказы</h2>
+      <button type="button" onClick={() => onOpenOrders("active")}>Все заказы</button>
+    </div>
+    <div className="home-counters">
+      <button className="home-counter" type="button" onClick={() => onOpenOrders("new")}>
+        <span>На кухне</span><strong>{dashboard.new_orders}</strong>
+      </button>
+      <button className="home-counter" type="button" onClick={() => onOpenOrders("ready")}>
+        <span>Готово</span><strong>{readyOrders}</strong>
+      </button>
+    </div>
+  </section>;
 }
 
 type MenuMode = "items" | "categories";
@@ -1306,13 +1247,10 @@ function DishForm({
   );
 }
 
-function ReservationsTab({ reservations, locations, updatingLocation, focusDate, onToggleLocation, onTogglePickup, onCancel, onLoadDate, onLoadSettings, onAction, onLocationUpdated }: {
+function ReservationsTab({ reservations, locations, focusDate, onCancel, onLoadDate, onLoadSettings, onAction, onLocationUpdated }: {
   reservations: Reservation[];
   locations: ReservationLocation[];
-  updatingLocation: string;
   focusDate: string;
-  onToggleLocation(location: ReservationLocation): void;
-  onTogglePickup(location: ReservationLocation): void;
   onCancel(reservation: Reservation): Promise<boolean>;
   onLoadDate(date: string, signal?: AbortSignal): Promise<{ reservations: Reservation[] } | undefined>;
   onLoadSettings(code: string): Promise<ReservationLocationSettings | undefined>;
@@ -1353,23 +1291,14 @@ function ReservationsTab({ reservations, locations, updatingLocation, focusDate,
   return (
     <div className="admin-stack reservations-admin">
 		<section className="panel reservation-location-panel">
-			<div className="section-heading"><h2>Приём брони</h2></div>
+			<div className="section-heading"><h2>Настройки брони</h2></div>
 			{locations.length === 0 ? <p>Загружаем точки…</p> : locations.map((location) => (
 				<div className="reservation-location-row" key={location.code}>
 					<div className="reservation-location-info"><strong>{reservationLocationName(location.code, "ru", location.name)}</strong><span>{location.address}</span><small>{location.is_open ? "Бронирование открыто" : "Бронирование закрыто"}</small></div>
 					<div className="reservation-location-actions">
 						<button type="button" disabled={Boolean(settingsLoading)} onClick={() => void openSettings(location)}>{settingsLoading === location.code ? "Загружаем…" : "Настроить"}</button>
-						<button type="button" className={location.is_open ? "danger-outline" : "secondary"} disabled={Boolean(updatingLocation)} onClick={() => onToggleLocation(location)}>{location.is_open ? "Закрыть" : "Открыть"}</button>
+
 					</div>
-				</div>
-			))}
-		</section>
-		<section className="panel reservation-location-panel">
-			<div className="section-heading"><h2>Самовывоз по адресам</h2></div>
-			{locations.length === 0 ? <p>Загружаем точки…</p> : locations.map((location) => (
-				<div className="reservation-location-row" key={location.code}>
-					<div className="reservation-location-info"><strong>{reservationLocationName(location.code, "ru", location.name)}</strong><span>{location.address}</span><small>{location.pickup_open ? "Самовывоз открыт" : "Самовывоз закрыт"}</small></div>
-					<div className="reservation-location-actions"><button type="button" className={location.pickup_open ? "danger-outline" : "secondary"} disabled={Boolean(updatingLocation)} onClick={() => onTogglePickup(location)}>{location.pickup_open ? "Закрыть самовывоз" : "Открыть самовывоз"}</button></div>
 				</div>
 			))}
 		</section>
@@ -2093,146 +2022,71 @@ function OrderContactDialog({ dialog, onClose }: { dialog: Extract<OrderDialogSt
   );
 }
 
-function ScheduleTab({
-  location,
-  schedule,
-  runtime,
-  manualDayOff,
-  onSave,
-}: {
-  location: MenuLocationCode;
+function ScheduleTab({ today, schedule, onSave }: {
+  today: number;
   schedule: ScheduleDay[];
-  runtime: AdminDashboard["runtime"];
-  manualDayOff: boolean;
   onSave(schedule: ScheduleDay[]): Promise<ScheduleDay[]>;
 }) {
   const [draft, setDraft] = useState(schedule);
+  const [editing, setEditing] = useState<number>();
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    setDraft(schedule);
-    setSaved(false);
-  }, [schedule]);
-
-  const today = belgradeWeekday(runtime.server_time);
-  const scheduleOpen = isScheduleOpenNow(draft, runtime.server_time);
-  const ownSchedule = location === "podbara";
-  const fiscalBlocked = runtime.reason === "fiscal_process_pending";
-  const accepting = ownSchedule ? !manualDayOff && !fiscalBlocked && isScheduleOpenNow(schedule, runtime.server_time) : runtime.accepting_orders;
-  const reason = ownSchedule && !fiscalBlocked ? (accepting ? "open" : "schedule_closed") : runtime.reason;
-  const template = ownSchedule ? { ...quickSchedule, order_cutoff_time: "22:00" } : quickSchedule;
-  const validationError = scheduleValidationError(draft);
   const dirty = scheduleFingerprint(draft) !== scheduleFingerprint(schedule);
+  const validationError = dirty ? scheduleValidationError(draft) : "";
 
-  function patchDay(index: number, patch: Partial<ScheduleDay>) {
-    setSaved(false);
-    setDraft((current) => replace(current, index, { ...current[index], ...patch }));
+  useEffect(() => setDraft(schedule), [schedule]);
+
+  function patchDay(day: number, patch: Partial<ScheduleDay>) {
+    setDraft((current) => current.map((entry) => entry.day_of_week === day ? { ...entry, ...patch } : entry));
   }
 
-  async function patchDayAndSave(index: number, patch: Partial<ScheduleDay>) {
-    const next = replace(draft, index, { ...draft[index], ...patch });
-    const previous = draft;
-    setDraft(next);
-    setSaved(false);
+  async function save() {
     setSaving(true);
     try {
-      const authoritative = await onSave(next);
-      setDraft(authoritative);
-      setSaved(true);
+      setDraft(await onSave(draft));
     } catch {
-      setDraft(previous);
+      // Keep edited hours available when the request fails.
     } finally {
       setSaving(false);
     }
   }
 
-  async function saveDraft() {
-    if (validationError || !dirty) return;
-    setSaving(true);
-    try {
-      const authoritative = await onSave(draft);
-      setDraft(authoritative);
-      setSaved(true);
-    } catch {
-      // The global error panel contains the server error; keep the edited draft for correction/retry.
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <section className="stack">
-      <div className={`panel schedule-live-status ${accepting ? "is-open" : "is-blocked"}`}>
-        <div className="schedule-live-copy">
-          <span className="eyebrow">Сейчас · Нови-Сад</span>
-          <h2>{accepting ? "Заказы принимаются" : "Заказы не принимаются"}</h2>
-          <p>{scheduleRuntimeExplanation(reason, manualDayOff, scheduleOpen)}</p>
-        </div>
-        <div className="schedule-live-facts">
-          <span>По графику</span>
-          <strong>{scheduleOpen ? "открыто" : "закрыто"}</strong>
-        </div>
-      </div>
-
-      {runtime.reason === "fiscal_process_pending" && (
-        <div className="schedule-blocker" role="status">
-          <AlertTriangle size={20} />
-          <div>
-            <strong>График работает, но есть отдельная блокировка</strong>
-            <p>Сервер не разрешит реальные заказы, пока в конфигурации не подтверждён фискальный процесс. Изменение часов эту защиту не отключает.</p>
-          </div>
-        </div>
-      )}
-
-      <div className="schedule-heading">
-        <div>
-          <h2>Неделя</h2>
-          <p className="muted">Открытие — начало заказов. «Заказы до» — конец приёма. Закрытие — конец работы кухни.</p>
-        </div>
-        {dirty && <span className="unsaved-badge">Есть изменения</span>}
-      </div>
-
-      <div className="schedule-grid">
-        {draft.map((day, index) => (
-          <article className={`${day.closed ? "schedule-card is-closed" : "schedule-card"}${today === day.day_of_week ? " is-today" : ""}`} key={day.day_of_week}>
-            <div className="schedule-card-head">
-              <div>
-                <div className="schedule-day-title">
-                  <strong>{weekdayLong(day.day_of_week)}</strong>
-                  {today === day.day_of_week && <span>Сегодня</span>}
-                </div>
-                <span>{day.closed ? "Выходной" : `${day.open_time}–${day.close_time}, заказы до ${day.order_cutoff_time}`}</span>
+  return <section className="stack weekly-hours" aria-label="Часы работы">
+    <h2>График недели</h2>
+    <div className="weekly-list">
+      {[...draft].sort((a, b) => (a.day_of_week + 6) % 7 - (b.day_of_week + 6) % 7).map((day) => {
+        const open = editing === day.day_of_week;
+        return <article key={day.day_of_week} className="weekly-day">
+          <button type="button" className="weekly-row" aria-expanded={open} onClick={() => setEditing(open ? undefined : day.day_of_week)}>
+            <span><strong>{weekdayLong(day.day_of_week)}</strong>{today === day.day_of_week && <small>Сегодня</small>}</span>
+            <span>{day.closed ? "Выходной" : <>{day.open_time}–{day.close_time}<small>Заказы до {day.order_cutoff_time}</small></>}</span>
+            <ChevronDown size={18} aria-hidden="true" />
+          </button>
+          {open && <fieldset className="weekly-editor" disabled={saving}>
+            <label className="weekly-check">
+              <input type="checkbox" checked={!day.closed} onChange={(event) => patchDay(day.day_of_week, { closed: !event.target.checked })} />
+              Рабочий день
+            </label>
+            {!day.closed && <>
+              <div className="weekly-times">
+                <label>Открытие<input type="time" value={day.open_time} onChange={(event) => patchDay(day.day_of_week, { open_time: event.target.value })} /></label>
+                <label>Заказы до<input type="time" value={day.order_cutoff_time} onChange={(event) => patchDay(day.day_of_week, { order_cutoff_time: event.target.value })} /></label>
+                <label>Закрытие<input type="time" value={day.close_time} onChange={(event) => patchDay(day.day_of_week, { close_time: event.target.value })} /></label>
               </div>
-              <button
-                className={`schedule-day-toggle${day.closed ? " is-off" : " is-on"}`}
-                disabled={saving}
-                aria-pressed={!day.closed}
-                onClick={() => void patchDayAndSave(index, { closed: !day.closed })}
-              >
-                {day.closed ? "Выходной" : "Рабочий"}
-              </button>
-            </div>
-            {!day.closed && (
-              <div className="schedule-time-row">
-                <label><span>Открытие</span><input type="time" value={day.open_time} onChange={(event) => patchDay(index, { open_time: event.target.value })} /></label>
-                <label><span>Заказы до</span><input type="time" value={day.order_cutoff_time} onChange={(event) => patchDay(index, { order_cutoff_time: event.target.value })} /></label>
-                <label><span>Закрытие</span><input type="time" value={day.close_time} onChange={(event) => patchDay(index, { close_time: event.target.value })} /></label>
-                <button className="schedule-template" disabled={saving} onClick={() => void patchDayAndSave(index, template)}>{ownSchedule ? "10–22–22" : "10–21–22"}</button>
-              </div>
-            )}
-          </article>
-        ))}
-      </div>
-
-      {validationError && <div className="schedule-validation"><AlertTriangle size={18} /> {validationError}</div>}
-      <div className="schedule-savebar">
-        <span>{saved && !dirty ? "График сохранён" : dirty ? "Сохраните изменённое время" : "Все изменения сохранены"}</span>
-        <button className="primary" disabled={saving || !dirty || Boolean(validationError)} onClick={() => void saveDraft()}>
-          <Save size={16} /> {saving ? "Сохраняю…" : "Сохранить"}
-        </button>
-      </div>
-    </section>
-  );
+              <button type="button" onClick={() => setDraft((current) => current.map((entry) => entry.closed ? entry :
+                { ...entry, open_time: day.open_time, close_time: day.close_time, order_cutoff_time: day.order_cutoff_time }))}>Эти часы на все рабочие дни</button>
+            </>}
+          </fieldset>}
+        </article>;
+      })}
+    </div>
+    {dirty && <div className="weekly-save">
+      {validationError && <p role="alert">{validationError}</p>}
+      <button type="button" disabled={saving} onClick={() => setDraft(schedule)}>Отменить изменения</button>
+      <button type="button" className="primary" disabled={saving || Boolean(validationError)} onClick={() => void save()}>
+        {saving ? "Сохраняем…" : "Сохранить график"}
+      </button>
+    </div>}
+  </section>;
 }
 
 function StatusPills({ visible, archived }: { visible: boolean; archived: boolean }) {
@@ -2450,15 +2304,6 @@ function timeMinutes(value: string): number | null {
   return hour * 60 + minute;
 }
 
-function isScheduleOpenNow(schedule: ScheduleDay[], serverTime: string): boolean {
-  const clock = belgradeClock(serverTime);
-  const day = schedule.find((entry) => entry.day_of_week === clock.weekday);
-  if (!day || day.closed) return false;
-  const open = timeMinutes(day.open_time);
-  const cutoff = timeMinutes(day.order_cutoff_time);
-  return open !== null && cutoff !== null && clock.minutes >= open && clock.minutes < cutoff;
-}
-
 function scheduleValidationError(schedule: ScheduleDay[]): string {
   for (const day of schedule) {
     const open = timeMinutes(day.open_time);
@@ -2474,14 +2319,6 @@ function scheduleValidationError(schedule: ScheduleDay[]): string {
 
 function scheduleFingerprint(schedule: ScheduleDay[]): string {
   return JSON.stringify(schedule.map((day) => [day.day_of_week, day.closed, day.open_time, day.order_cutoff_time, day.close_time]));
-}
-
-function scheduleRuntimeExplanation(reason: string, manualDayOff: boolean, scheduleOpen: boolean): string {
-  if (reason === "fiscal_process_pending") return "Часы сохранены, но приём остановлен отдельной серверной защитой.";
-  if (manualDayOff || reason === "manual_day_off") return "Включено техобслуживание. Заказы и брони временно закрыты.";
-  if (reason === "weekly_day_off") return "Сегодня отмечено как выходной.";
-  if (reason === "schedule_closed") return scheduleOpen ? "Статус обновляется — по сохранённым часам уже можно принимать заказы." : "Сейчас ещё рано или приём заказов уже завершён.";
-  return scheduleOpen ? "Текущее время входит в период приёма заказов." : "Сейчас время вне периода приёма заказов.";
 }
 
 function replace<T>(items: T[], index: number, value: T): T[] {
@@ -2809,15 +2646,6 @@ function runtimeReason(reason: string): string {
   if (reason === "order_cutoff_passed") return "Приём заказов на сегодня завершён.";
   if (reason === "fiscal_process_pending") return "Приём заблокирован: фискальный процесс ещё не подтверждён на сервере.";
   return "Работает по текущему графику.";
-}
-
-function compactRuntimeReason(reason: string): string {
-  if (reason === "manual_day_off") return "Ручной выходной";
-  if (reason === "weekly_day_off") return "Выходной по графику";
-  if (reason === "schedule_closed") return "По графику закрыто";
-  if (reason === "order_cutoff_passed") return "Заказы на сегодня закрыты";
-  if (reason === "fiscal_process_pending") return "Нужно подтвердить фискальный процесс";
-  return "Заказы до 21:00";
 }
 
 function auditActionText(action: string): string {

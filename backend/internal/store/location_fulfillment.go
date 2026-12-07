@@ -14,6 +14,7 @@ import (
 type DeliveryLocationSettings struct {
 	DispatchAddress string `json:"-"`
 	inheritsCutoff  bool
+	closedOn        string
 	Location        string `json:"location"`
 	Enabled         bool   `json:"enabled"`
 	FeeMinor        int    `json:"fee_minor"`
@@ -27,13 +28,14 @@ func loadDeliveryLocation(ctx context.Context, q staffQueryer, location string, 
 	settings := DeliveryLocationSettings{Location: location}
 	query := `SELECT COALESCE(l.enabled,a.delivery_enabled), COALESCE(l.fee_minor,a.flat_delivery_fee_minor),
 		COALESCE(l.minimum_minor,a.delivery_minimum_order_minor), COALESCE(l.prep_minutes,a.delivery_min_lead_minutes),
-		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address, l.enabled IS NULL
-		FROM location_delivery_settings l JOIN reservation_locations r ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true`
+		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address, l.location_code='telep' AND l.prep_minutes IS NULL,
+		COALESCE(to_char(r.closed_on,'YYYY-MM-DD'),'')
+		FROM reservation_locations r JOIN location_delivery_settings l ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true`
 	if lock {
-		query += " FOR SHARE OF l,a"
+		query += " FOR SHARE OF r,l,a"
 	}
 	err := q.QueryRow(ctx, query, location).Scan(&settings.Enabled, &settings.FeeMinor,
-		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff)
+		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff, &settings.closedOn)
 	return settings, err
 }
 
@@ -44,6 +46,38 @@ func (s *Store) DeliveryLocation(ctx context.Context, location string) (Delivery
 		return DeliveryLocationSettings{}, err
 	}
 	return loadDeliveryLocation(ctx, s.pool, location, false)
+}
+
+func (s *Store) SetLocationDeliveryEnabled(ctx context.Context, sess core.Session, location string, enabled bool) error {
+	if sess.ActiveRole != core.RoleAdmin {
+		return core.ErrForbidden
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer rollback(ctx, tx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "delivery-settings:"+location); err != nil {
+		return err
+	}
+	before, err := loadDeliveryLocation(ctx, tx, location, false)
+	if err != nil {
+		return err
+	}
+	if before.Enabled == enabled {
+		return tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE location_delivery_settings SET enabled=$2 WHERE location_code=$1`, location, enabled); err != nil {
+		return err
+	}
+	if err := bumpRuntimeRevisionTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := s.insertAuditTx(ctx, tx, sess, "location.delivery_enabled", "restaurant_location", nil, location,
+		map[string]any{"enabled": before.Enabled}, map[string]any{"enabled": enabled}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // UpdateDeliveryLocation writes settings for a single restaurant and records the change.
@@ -181,8 +215,8 @@ func validateKitchenLocations(locations []string) bool {
 	return len(locations) == 1 || locations[0] != locations[1]
 }
 
-func (s *Store) DeliveryOrderSettings(ctx context.Context, location string) (core.Settings, error) {
-	settings, err := s.SettingsForLocation(ctx, location)
+func (s *Store) DeliveryOrderSettings(ctx context.Context, location string, now time.Time) (core.Settings, error) {
+	settings, err := s.SettingsForLocationAt(ctx, location, now)
 	if err != nil {
 		return settings, err
 	}

@@ -159,6 +159,10 @@ func (s *Store) ReservationAvailability(ctx context.Context, sess core.Session, 
 	localNow := now.In(loc)
 	startDate := localDate(localNow)
 	endDate := startDate.AddDate(0, 0, location.AdvanceDays-1)
+	closedToday, err := locationClosedOn(ctx, s.pool, locationCode, startDate.Format(time.DateOnly))
+	if err != nil {
+		return core.ReservationAvailability{}, err
+	}
 	schedule, err := loadReservationSchedule(ctx, s.pool, locationCode)
 	if err != nil {
 		return core.ReservationAvailability{}, err
@@ -211,7 +215,7 @@ func (s *Store) ReservationAvailability(ctx context.Context, sess core.Session, 
 		date := startDate.AddDate(0, 0, offset)
 		day := core.ReservationAvailabilityDay{Date: date.Format("2006-01-02"), Hours: []int{}, Minutes: []int{}}
 		daySchedule := schedule[int(date.Weekday())]
-		if !location.IsOpen || !daySchedule.IsOpen {
+		if !location.IsOpen || !daySchedule.IsOpen || (offset == 0 && closedToday) {
 			result.Days = append(result.Days, day)
 			continue
 		}
