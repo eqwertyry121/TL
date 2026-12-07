@@ -723,6 +723,33 @@ paths:
       responses:
         "200":
           description: Delivery settings saved for the specified location.
+  /admin/location-day-off:
+    put:
+      summary: Close or reopen one location for the current Belgrade date
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location, closed]
+              properties:
+                location:
+                  type: string
+                  enum: [telep, podbara]
+                closed:
+                  type: boolean
+      responses:
+        "200":
+          description: Current closure state
+  /admin/location-delivery-enabled:
+    put:
+      summary: Enable or disable delivery at one location
+      responses:
+        "200":
+          description: Current delivery state
   /admin/schedule:
     get:
       parameters:

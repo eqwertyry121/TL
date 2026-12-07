@@ -20,10 +20,13 @@ func CanAcceptOrder(now time.Time, settings Settings) AcceptResult {
 	}
 	localNow := now.In(loc)
 	schedule := normalizedSchedule(settings.Schedule)
-	next := nextOpening(localNow, schedule)
+	next := nextOpening(localNow, schedule, 0)
 
 	if settings.ManualDayOff {
 		return AcceptResult{OK: false, Reason: "manual_day_off", NextOpening: next}
+	}
+	if settings.LocationDayOff {
+		return AcceptResult{Reason: "location_day_off", NextOpening: nextOpening(localNow, schedule, 1)}
 	}
 
 	day := schedule[int(localNow.Weekday())]
@@ -51,8 +54,8 @@ func ScheduleDayAt(now time.Time, settings Settings) ScheduleDay {
 	return normalizedSchedule(settings.Schedule)[int(now.In(loc).Weekday())]
 }
 
-func nextOpening(localNow time.Time, schedule map[int]ScheduleDay) time.Time {
-	for day := 0; day < 8; day++ {
+func nextOpening(localNow time.Time, schedule map[int]ScheduleDay, startDay int) time.Time {
+	for day := startDay; day < 8; day++ {
 		weekday := int(time.Date(localNow.Year(), localNow.Month(), localNow.Day()+day, 0, 0, 0, 0, localNow.Location()).Weekday())
 		scheduleDay := schedule[weekday]
 		if scheduleDay.Closed {

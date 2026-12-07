@@ -1,0 +1,135 @@
+import { useEffect, useState } from "react";
+import { CalendarClock, DoorClosed, DoorOpen } from "lucide-react";
+import { startVisiblePolling } from "@tk-delivery/api-client/polling";
+import type { MenuLocationCode, ScheduleDay } from "@tk-delivery/api-client/generated";
+import type { AdminApi } from "./api";
+
+const locations = [
+  { code: "telep", name: "Телеп", address: "Koste Abraševića 49" },
+  { code: "podbara", name: "Подбара", address: "Temerinska 44" },
+] as const;
+
+type Hours = { schedule: ScheduleDay[]; closed_today?: boolean };
+type Channel = "delivery" | "pickup" | "booking";
+const channels = [["delivery", "Доставка"], ["pickup", "Самовывоз"], ["booking", "Бронь"]] as const;
+type ChannelSettings = Partial<Record<Channel, boolean>>;
+
+export function LocationOverview({ api, withAuth, weekday, globalClosure, onSchedule, confirmClose }: {
+  api: AdminApi;
+  withAuth<T>(action: (token: string) => Promise<T>): Promise<T>;
+  weekday: number;
+  globalClosure: boolean;
+  onSchedule(location: MenuLocationCode): void;
+  confirmClose(name: string): Promise<boolean>;
+}) {
+  const [hours, setHours] = useState<Partial<Record<MenuLocationCode, Hours>>>({});
+  const [services, setServices] = useState<Record<MenuLocationCode, ChannelSettings>>({ telep: {}, podbara: {} });
+  const [busy, setBusy] = useState<MenuLocationCode>();
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (busy) return;
+    return startVisiblePolling(async (signal) => {
+      const results = await Promise.allSettled([
+        withAuth((token) => api.reservationLocations(token, signal)),
+        ...locations.flatMap(({ code }) => [
+          withAuth((token) => api.schedule(token, code)).then((value) => {
+            if (!signal.aborted) setHours((current) => ({ ...current, [code]: value }));
+          }),
+          withAuth((token) => api.deliveryLocation(token, code)).then(({ enabled }) => {
+            if (!signal.aborted) patchServices(code, { delivery: enabled });
+          }),
+        ]),
+      ]);
+      if (signal.aborted) return;
+      const booking = results[0];
+      if (booking.status === "fulfilled" && booking.value) {
+        for (const point of booking.value.locations) {
+          if (point.code === "telep" || point.code === "podbara") {
+            patchServices(point.code, { pickup: point.pickup_open, booking: point.is_open });
+          }
+        }
+      }
+      if (results.some((result) => result.status === "rejected")) setNotice("Часть настроек не загрузилась. Повторим автоматически.");
+    }, 15000, true);
+  }, [api, busy]);
+
+  function patchServices(code: MenuLocationCode, patch: ChannelSettings) {
+    setServices((current) => ({ ...current, [code]: { ...current[code], ...patch } }));
+  }
+
+  async function changeService(code: MenuLocationCode, channel: Channel, enabled: boolean) {
+    setBusy(code);
+    setNotice("");
+    try {
+      if (channel === "delivery") {
+        const result = await withAuth((token) => api.setLocationDeliveryEnabled(token, code, enabled));
+        patchServices(code, { delivery: result.enabled });
+      } else {
+        const { pickup_open, is_open } = await withAuth((token) => channel === "pickup"
+          ? api.setPickupLocation(token, code, enabled) : api.setReservationLocation(token, code, enabled));
+        patchServices(code, { pickup: pickup_open, booking: is_open });
+      }
+    } catch {
+      setNotice("Не удалось изменить приём. Попробуйте ещё раз.");
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  async function changeToday(code: MenuLocationCode, name: string, closed: boolean) {
+    setBusy(code);
+    setNotice("");
+    try {
+      if (closed && !(await confirmClose(name))) return;
+      const result = await withAuth((token) => api.setLocationDayOff(token, code, closed));
+      setHours((current) => ({ ...current, [code]: { ...current[code]!, ...result } }));
+      setNotice(closed ? `${name} · выходной сегодня` : `${name} · снова по графику`);
+    } catch {
+      setNotice("Не удалось изменить режим работы. Попробуйте ещё раз.");
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return <section className="location-overview" aria-label="Управление точками">
+    <h2>Точки</h2>
+    {globalClosure && <p className="location-warning" role="status">В настройках остановлен приём заказов на обеих точках.</p>}
+    <div className="location-cards">
+      {locations.map(({ code, name, address }) => {
+        const current = hours[code];
+        const today = current?.schedule.find((day) => day.day_of_week === weekday);
+        const closed = current?.closed_today === true;
+        const off = closed || today?.closed;
+        return <article className="location-card" key={code}>
+          <header><h3>{name}</h3><p>{address}</p></header>
+          <div className={`location-hours${off ? " is-off" : ""}`}>
+            <CalendarClock size={20} aria-hidden="true" />
+            <div><span>Сегодня</span><strong>{off ? "Выходной" : today ? `${today.open_time}–${today.close_time}` : "—"}</strong>
+              {!off && today && <small>Заказы до {today.order_cutoff_time}</small>}
+            </div>
+          </div>
+          <div className="location-actions">
+            <button type="button" onClick={() => onSchedule(code)}>Изменить график</button>
+            <button type="button" className={closed ? "location-reopen" : "location-close"} disabled={Boolean(busy) || !current || (!closed && today?.closed)}
+              onClick={() => void changeToday(code, name, !closed)}>
+              {closed ? <DoorOpen size={17} aria-hidden="true" /> : <DoorClosed size={17} aria-hidden="true" />}
+              {closed ? "Вернуться к графику" : "Закрыть на сегодня"}
+            </button>
+          </div>
+          <div className="location-channels" aria-label={`Приём · ${name}`}>
+            {channels.map(([channel, label]) => {
+              const enabled = services[code][channel];
+              return <button type="button" role="switch" aria-label={`${name} · ${label}`} aria-checked={enabled === true}
+                key={channel} className="location-switch" disabled={Boolean(busy) || enabled === undefined}
+                onClick={() => void changeService(code, channel, !enabled)}>
+                {label}<span className="location-switch-track" aria-hidden="true" />
+              </button>;
+            })}
+          </div>
+        </article>;
+      })}
+    </div>
+    {notice && <p className="muted" role="status">{notice}</p>}
+  </section>;
+}

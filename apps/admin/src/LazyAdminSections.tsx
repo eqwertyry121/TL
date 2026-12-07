@@ -277,6 +277,8 @@ function paymentMethodLabel(method: string): string {
 function auditActionText(action: string): string {
   const labels: Record<string, string> = {
     "settings.manual_day_off": "Изменён режим выходного дня",
+    "location.day_off": "Изменён выходной точки",
+    "location.delivery_enabled": "Изменён приём доставки",
     "schedule.update": "Изменён график",
     "menu_item.create": "Добавлено блюдо",
     "menu_item.update": "Изменено блюдо",

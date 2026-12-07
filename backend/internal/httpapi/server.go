@@ -270,6 +270,8 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/admin/settings", s.adminSettings)
 			r.Put("/admin/settings", s.adminUpdateSettings)
 			r.Put("/admin/settings/manual-day-off", s.setManualDayOff)
+			r.Put("/admin/location-day-off", s.adminLocationDayOff)
+			r.Put("/admin/location-delivery-enabled", s.adminLocationDeliveryEnabled)
 			r.Get("/admin/schedule", s.adminSchedule)
 			r.Get("/admin/delivery-location", s.adminDeliveryLocation)
 			r.Put("/admin/delivery-location", s.adminSaveDeliveryLocation)
@@ -391,13 +393,13 @@ func (s *Server) locationRuntime(ctx context.Context, code string) (runtimeCache
 }
 
 func (s *Server) runtimePayloadForLocation(ctx context.Context, location string) (core.Runtime, int, error) {
+	now := s.now().UTC()
 	started := time.Now()
-	settings, err := s.store.SettingsForLocation(ctx, location)
+	settings, err := s.store.SettingsForLocationAt(ctx, location, now)
 	addServerTiming(ctx, "db", time.Since(started))
 	if err != nil {
 		return core.Runtime{}, 0, err
 	}
-	now := s.now().UTC()
 	accept := core.CanAcceptOrder(now, settings)
 	scheduleDay := core.ScheduleDayAt(now, settings)
 	deliverySettings, err := s.store.ApplyLocationDeliverySettings(ctx, location, settings)
@@ -2037,7 +2039,56 @@ func (s *Server) adminSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedule": days})
+	closed, err := s.store.LocationClosedToday(r.Context(), location, s.now())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": days, "closed_today": closed})
+}
+
+func (s *Server) adminLocationDayOff(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Location string `json:"location"`
+		Closed   *bool  `json:"closed"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	location, err := core.MenuLocation(req.Location)
+	if err != nil || req.Location == "" || req.Closed == nil {
+		writeError(w, core.ErrInvalidInput)
+		return
+	}
+	if err := s.store.SetLocationDayOff(r.Context(), mustSession(r), location, *req.Closed, s.now()); err != nil {
+		writeError(w, err)
+		return
+	}
+	s.invalidatePublicCache()
+	writeJSON(w, http.StatusOK, map[string]bool{"closed_today": *req.Closed})
+}
+
+func (s *Server) adminLocationDeliveryEnabled(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Location string `json:"location"`
+		Enabled  *bool  `json:"enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	location, err := core.MenuLocation(req.Location)
+	if err != nil || req.Location == "" || req.Enabled == nil {
+		writeError(w, core.ErrInvalidInput)
+		return
+	}
+	if err := s.store.SetLocationDeliveryEnabled(r.Context(), mustSession(r), location, *req.Enabled); err != nil {
+		writeError(w, err)
+		return
+	}
+	s.invalidatePublicCache()
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": *req.Enabled})
 }
 
 func (s *Server) adminUpdateSchedule(w http.ResponseWriter, r *http.Request) {

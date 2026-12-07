@@ -147,6 +147,7 @@ test("checkout keeps all compact sections in one vertical flow", async () => {
 test("admin home ready queue matches the combined ready filter", async () => {
   const source = await readFile(new URL("../apps/admin/src/App.tsx", import.meta.url), "utf8");
   assert.match(source, /<span>Готово<\/span>/);
-  assert.match(source, /Доставка \{dashboard\.out_for_delivery\} · Самовывоз \{dashboard\.ready_for_pickup\}/);
+  assert.match(source, /const readyOrders = dashboard\.out_for_delivery \+ dashboard\.ready_for_pickup/);
+  assert.match(source, /onOpenOrders\("ready"\)[\s\S]*?<span>Готово<\/span><strong>\{readyOrders\}/);
   assert.doesNotMatch(source, /<span>Самовывоз готов<\/span>/);
 });

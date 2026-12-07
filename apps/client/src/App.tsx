@@ -3088,7 +3088,7 @@ function recommendationBadgeForItem(item: MenuItem, locale: Locale): string | un
 }
 
 function isDayOffRuntime(runtime?: AppData["runtime"]): boolean {
-  return Boolean(runtime && !runtime.accepting_orders && (runtime.reason === "manual_day_off" || runtime.reason === "weekly_day_off"));
+  return Boolean(runtime && !runtime.accepting_orders && ["manual_day_off", "weekly_day_off", "location_day_off"].includes(runtime.reason));
 }
 
 function formatNextOpening(value: string | undefined, locale: Locale, timezone = "Europe/Belgrade"): string {
