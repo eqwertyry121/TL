@@ -30,7 +30,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout production branch
-        id: production_checkout
         uses: actions/checkout@v4
         with:
           ref: main
@@ -38,7 +37,7 @@ jobs:
           path: production-source
 
       - name: Resolve production application revision
-        id: production_revision
+        id: production_checkout
         working-directory: production-source
         run: |
           revision=$(git log -1 --format=%H -- . ':!.github')
@@ -84,7 +83,7 @@ jobs:
           VITE_APP_ENV: production
           VITE_DEMO_MODE: "false"
           VITE_API_BASE_URL: https://api.takolako.site
-          VITE_BUILD_SHA: ${{ steps.production_revision.outputs.commit }}
+          VITE_BUILD_SHA: ${{ steps.production_checkout.outputs.commit }}
           VITE_LEGAL_BUSINESS_NAME: ${{ vars.LEGAL_BUSINESS_NAME }}
           VITE_LEGAL_REGISTRATION_NUMBER: ${{ vars.LEGAL_REGISTRATION_NUMBER }}
           VITE_LEGAL_TAX_ID: ${{ vars.LEGAL_TAX_ID }}
