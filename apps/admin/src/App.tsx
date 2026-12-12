@@ -114,6 +114,7 @@ export function App() {
   const [auditPage, setAuditPage] = useState<Pick<AuditLogResponse, "limit" | "offset" | "has_more">>({ limit: 50, offset: 0, has_more: false });
   const [range, setRange] = useState<AnalyticsRange>("today");
   const [loading, setLoading] = useState(true);
+  const [loginAttempt, retryLogin] = useState(0);
   const [error, setError] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -338,6 +339,8 @@ export function App() {
 
   useEffect(() => {
     let stopped = false;
+    setLoading(true);
+    setError("");
     api.bootstrap(tab, bootstrapOptions(tab, range)).then((response) => {
       if (stopped) return;
       if ((tab !== "home" && tab !== "schedule") || Boolean(response.settings && (tab !== "schedule" || response.schedule))) {
@@ -352,7 +355,14 @@ export function App() {
     return () => {
       stopped = true;
     };
-  }, []);
+  }, [loginAttempt]);
+
+  useEffect(() => {
+    if (token || loading) return;
+    const reconnect = () => retryLogin(attempt => attempt + 1);
+    window.addEventListener("online", reconnect);
+    return () => window.removeEventListener("online", reconnect);
+  }, [loading, token]);
 
   useEffect(() => {
     if (!token) return;
@@ -604,9 +614,14 @@ export function App() {
 				<button className="owner-reservation-alert-close" aria-label="Закрыть уведомление" onClick={() => setReservationAlerts((current) => current.slice(1))} type="button"><X size={18} /></button>
 			</aside>
 		)}
-        {error && <div className="error"><AlertTriangle size={18} /> {error}</div>}
+        {error && (
+          <div className="error" role="alert">
+            <AlertTriangle size={18} /> {error}
+            {!token && <button type="button" disabled={loading} onClick={() => retryLogin(attempt => attempt + 1)}>Повторить</button>}
+          </div>
+        )}
         <SectionErrorBoundary resetKey={tab}>
-          {renderActiveTab()}
+          {(!error || token || loading) && renderActiveTab()}
         </SectionErrorBoundary>
       </main>
       <MobileNav activeTab={tab} activeOrdersCount={activeOrdersCount} onSelect={openTab} onMore={() => setMoreOpen(true)} />

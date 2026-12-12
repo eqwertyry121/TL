@@ -103,8 +103,14 @@ function ClientMiniApp() {
   const [additionCart, setAdditionCart] = useState<CartState>({ version: 1, lines: {} });
   const [draft, setDraft] = useState<CheckoutDraft>(() => {
     const stored = loadCheckoutDraft();
-    if (stored.pickupLocationCode !== location.code) return { street:"", houseNumber:"", entrance:"", comment:"", pickupAt:"", pickupLocationCode: location.code, fulfillmentType:"pickup", deliveryTimeMode:"ASAP", deliveryRequestedAt:"" };
-    return { ...stored, pickupLocationCode: location.code, pickupAt: stored.pickupLocationCode === location.code ? stored.pickupAt : "", deliveryTimeMode: "ASAP", deliveryRequestedAt: "" };
+    if (stored.pickupLocationCode !== location.code) {
+      return {
+        street: "", houseNumber: "", entrance: "", comment: "", pickupAt: "",
+        pickupLocationCode: location.code, fulfillmentType: "pickup",
+        deliveryTimeMode: "ASAP", deliveryRequestedAt: "",
+      };
+    }
+    return { ...stored, deliveryTimeMode: "ASAP", deliveryRequestedAt: "" };
   });
   const [data, setData] = useState<AppData>(() => {
     const cached = loadCachedPublicData(locale, location.code);
@@ -118,6 +124,8 @@ function ClientMiniApp() {
   const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>(() => draft.fulfillmentType || "pickup");
   const [pickupSlots, setPickupSlots] = useState<PickupSlots | null>(null);
   const [deliverySlots, setDeliverySlots] = useState<DeliverySlots | null>(null);
+  const [slotError, setSlotError] = useState("");
+  const [slotRetry, setSlotRetry] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<Extract<PaymentMethod, "cash" | "crypto">>("cash");
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationFallback, setLocationFallback] = useState<CityLocationFailure | null>(null);
@@ -331,12 +339,17 @@ function ClientMiniApp() {
   }, [paymentMethod, paymentMethods]);
 
   useEffect(() => {
-    if (!token || !inCart || fulfillmentType !== "pickup" || !checkoutOpen || !data.runtime?.pickup_enabled || !cartQuantity) return;
+    setSlotError("");
+    if (!token || !inCart || fulfillmentType !== "pickup" || !checkoutOpen || !data.runtime?.pickup_enabled || !cartQuantity) {
+      setPickupSlots(null);
+      return;
+    }
     return startVisiblePolling(async (signal) => {
       try {
         const response = await withAuth(authToken => api.pickupSlots(authToken), token);
         if (signal.aborted) return;
         setPickupSlots(response);
+        setSlotError("");
         const selected = latestDraft.current.pickupAt;
         if (selected && !response.slots.some(slot => slot.pickup_at === selected)) {
           needsTimeChoice.current = true;
@@ -345,12 +358,16 @@ function ClientMiniApp() {
         } else if (!selected && !needsTimeChoice.current && response.slots.length) {
           updateDraft({ pickupAt: response.slots[0].pickup_at });
         }
-      } catch (err) { if (!signal.aborted) {setPickupSlots(null); setError(errorText(err, locale));} }
+      } catch (err) {
+        if (signal.aborted) return;
+        setPickupSlots(null);
+        setSlotError(errorText(err, locale));
+      }
     }, 30000, true);
-  }, [token, inCart, fulfillmentType, locale, withAuth, checkoutOpen, data.runtime?.pickup_enabled, !!cartQuantity]);
+  }, [token, inCart, fulfillmentType, locale, withAuth, checkoutOpen, data.runtime?.pickup_enabled, !!cartQuantity, slotRetry, reconnect]);
 
   useEffect(() => {
-    if (!token || !inCart || fulfillmentType !== "delivery" || !deliveryEnabled || !deliveryTimingEnabled) {
+    if (!token || !inCart || fulfillmentType !== "delivery" || !deliveryEnabled || !deliveryTimingEnabled || !checkoutOpen || !cartQuantity) {
       setDeliverySlots(null);
       return;
     }
@@ -359,10 +376,15 @@ function ClientMiniApp() {
       .then((slots) => {
         if (!alive) return;
         setDeliverySlots(slots);
+        setSlotError("");
       })
-      .catch((err) => alive && setError(errorText(err, locale)));
+      .catch((err) => {
+        if (!alive) return;
+        setDeliverySlots(null);
+        setSlotError(errorText(err, locale));
+      });
     return () => { alive = false; };
-  }, [token, route.name, fulfillmentType, locale, withAuth, deliveryEnabled, deliveryTimingEnabled]);
+  }, [token, route.name, fulfillmentType, locale, withAuth, deliveryEnabled, deliveryTimingEnabled, slotRetry, reconnect, !!cartQuantity, checkoutOpen]);
 
   useEffect(() => {
     if (!token || !checkoutSignature || restoredCheckoutSignature === checkoutSignature) return;
@@ -512,6 +534,7 @@ function ClientMiniApp() {
   }, [routedOrderId]);
 
   function updateLocale(next: Locale) {
+    if (next === locale) return;
     setLocale(next);
     saveLocale(next);
     const cached = loadCachedPublicData(next, location.code);
@@ -618,7 +641,7 @@ function ClientMiniApp() {
     setCalculation(null);
     setCashLocation(null);
     clearCheckoutProgress();
-  }, [cart.lines, itemLookup]);
+  }, [cart.lines, itemLookup, !!data.runtime]);
 
   function updateDraft(patch: Partial<CheckoutDraft>) {
     const next = { ...latestDraft.current, ...patch };
@@ -811,8 +834,7 @@ function ClientMiniApp() {
     setSubmitting(true);
     setError("");
     try {
-      const calc = calculation || (await calculate());
-      if (!calc) throw new Error("EMPTY_CART");
+      const calc = calculation;
       if (paymentMethod === "cash" && cashLocationRequired && !savedCityVerified && cashLocation?.status !== "VERIFIED") {
         setError(checkoutCopy(locale).cashLocationRequired);
         return;
@@ -1035,7 +1057,11 @@ function ClientMiniApp() {
     );
   }
 
+  const accountPrompt = loading
+    ? <div className="state">{ui.loading}</div>
+    : <OpenInTelegramCard locale={locale} />;
   const content =
+    !token && !inCart && !menuVisible ? accountPrompt :
     route.name === "add" ? (
       routedOrder && routedOrder.menu_location_code !== location.code ? <div className="state">
         <a href={routeToHash({ name:"order", id:route.id })}>{ui.back}</a>
@@ -1056,7 +1082,8 @@ function ClientMiniApp() {
       <>
         {cartNote && cartLines.length>0 && <div role="status" className="notice">{cartNote}</div>}
         <Cart lines={cartLines} itemLookup={itemLookup} locale={locale} onSetLine={setLine} onRemoveLine={removeCartLine} />
-        {activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock order={activeOrder} locale={locale} /> : !!cartLines.length && cartLines.length === availableCartLines.length && <Checkout
+        {cartLines.length > 0 && !token ? accountPrompt :
+        activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock order={activeOrder} locale={locale} /> : !!cartLines.length && cartLines.length === availableCartLines.length && <Checkout
         lines={availableCartLines}
         draft={draft}
         calculation={calculation}
@@ -1068,6 +1095,8 @@ function ClientMiniApp() {
         fulfillmentType={fulfillmentType}
         deliveryEnabled={deliveryEnabled}
         pickupSlots={pickupSlots}
+        slotError={slotError}
+        onRetrySlots={() => setSlotRetry(value => value + 1)}
         deliverySlots={deliverySlots}
         deliveryTimingEnabled={deliveryTimingEnabled}
         deliveryMinimumOrderMinor={data.runtime?.delivery_minimum_order_minor ?? 0}
@@ -1104,7 +1133,6 @@ function ClientMiniApp() {
 		) : route.name === "booking" ? (
 			<Booking
 				locale={locale}
-				session={data.session}
 				reservation={reservation}
 				locations={reservationLocations}
 				locationCode={reservationLocation}
@@ -1243,6 +1271,19 @@ function DevSandboxUnavailable({ locale }: { locale: Locale }) {
 
 function OpenInTelegramCard({ locale }: { locale: Locale }) {
   const copy = clientCopy(locale);
+  if (devSandbox) {
+    return (
+      <section className="telegram-open-card">
+        <div>
+          <strong>Tako Lako · DEV</strong>
+          <p>{locale === "ru" ? "В Telegram отправьте боту /dev и откройте тестовое приложение."
+            : locale === "sr" ? "Pošaljite /dev botu na Telegramu i otvorite testnu aplikaciju."
+            : "Send /dev to the Telegram bot and open the test app."}</p>
+        </div>
+        <a className="telegram-button compact" href="https://t.me/TakoLako_main_bot">{copy.openBot}</a>
+      </section>
+    );
+  }
   return (
     <section className="telegram-open-card">
       <div>
@@ -1707,7 +1748,7 @@ function AddToOrder({
 
 function Dish({ item, line, locale, onSetLine }: { item?: MenuItem; line?: CartLine; locale: Locale; onSetLine: (item: MenuItem, quantity: number) => void }) {
   const [qty, setQty] = useState(line?.quantity || (item ? itemMinQuantity(item) : 1));
-  if (!item) return <div className="state">{clientCopy(locale).dishNotFound}</div>;
+  if (!item) return <EmptyState title={clientCopy(locale).dishNotFound} locale={locale} />;
   const minQuantity = itemMinQuantity(item);
   const { description } = splitRecommendationDescription(item.description);
   return (
@@ -1719,7 +1760,7 @@ function Dish({ item, line, locale, onSetLine }: { item?: MenuItem; line?: CartL
       {description && <p className="lead">{description}</p>}
       {item.allergen_text && <p>{locale==="ru"?"Аллергены":locale==="sr"?"Alergeni":"Allergens"} · {item.allergen_text}</p>}
       <div className="bottom-action">
-        <Qty value={qty} locale={locale} onMinus={() => setQty(Math.max(minQuantity, qty - 1))} onPlus={() => setQty(Math.min(99, qty + 1))} />
+        <Qty value={qty} min={minQuantity} locale={locale} onMinus={() => setQty(Math.max(minQuantity, qty - 1))} onPlus={() => setQty(Math.min(99, qty + 1))} />
         <button className="primary" onClick={() => {
           onSetLine(item, qty);
           backToApp();
@@ -1852,6 +1893,8 @@ function Checkout({
   fulfillmentType,
   deliveryEnabled,
   pickupSlots,
+  slotError,
+  onRetrySlots,
   deliverySlots,
   deliveryTimingEnabled,
   deliveryMinimumOrderMinor,
@@ -1891,6 +1934,8 @@ function Checkout({
   fulfillmentType: FulfillmentType;
   deliveryEnabled: boolean;
   pickupSlots: PickupSlots | null;
+  slotError: string;
+  onRetrySlots(): void;
   deliverySlots: DeliverySlots | null;
   deliveryTimingEnabled: boolean;
   deliveryMinimumOrderMinor: number;
@@ -2010,7 +2055,12 @@ function Checkout({
             </div>
           </>
         )}
-        {deliverySelected && deliveryEnabled && deliveryTimingEnabled && (
+        {slotError && (
+          <button type="button" className="secondary" onClick={onRetrySlots}>
+            {slotError} · {locale === "ru" ? "Повторить" : locale === "sr" ? "Pokušaj ponovo" : "Retry"}
+          </button>
+        )}
+        {deliverySelected && deliveryEnabled && deliveryTimingEnabled && checkoutOpen && !slotError && (
           <section className="delivery-timing" aria-label={timingCopy.title}>
             <div className="delivery-timing-head"><strong>{timingCopy.title}</strong></div>
             <strong>{timingCopy.asap}</strong>
@@ -2023,7 +2073,7 @@ function Checkout({
         {!deliverySelected && pickupEnabled && (
           <section className="pickup-checkout" aria-label={copy.pickupTitle}>
             {pickupMap ? <a className="pickup-link" href={pickupMap} target="_blank" rel="noreferrer"><Icon name="location" size={18}/>{pickupAddress}<Icon name="chevron-right" size={16}/></a> : <strong>{pickupAddress}</strong>}
-            {pickupSlots?.slots.length ? <>
+            {checkoutOpen && !slotError && (pickupSlots?.slots.length ? <>
               {!draft.pickupAt && <span role="alert" className="danger-text">{copy.nextPickupTime}</span>}
               <div className="time-actions">
                 <button type="button" className={draft.pickupAt===pickupSlots.slots[0].pickup_at?"active":""} onClick={()=>onDraft({pickupAt:pickupSlots.slots[0].pickup_at})}>
@@ -2038,7 +2088,7 @@ function Checkout({
                 <div className="time-grid">{pickupSlots.slots.map(slot=>
                   <button key={slot.pickup_at} type="button" className={slot.pickup_at===draft.pickupAt?"active":""} onClick={()=>{onDraft({pickupAt:slot.pickup_at});setTimeOpen(false)}}>{slot.label}</button>)}</div>
               </Sheet>}
-            </> : <div role="status">{pickupSlots ? copy.noPickupSlots : copy.loadingPickupSlots}</div>}
+            </> : <div role="status">{pickupSlots ? copy.noPickupSlots : copy.loadingPickupSlots}</div>)}
           </section>
         )}
         <details className="order-comment" open={draft.comment ? true : undefined}>
@@ -2603,7 +2653,6 @@ function Support({ support, locale }: { support: string; locale: Locale }) {
 
 function Booking({
 	locale,
-	session,
 	reservation,
 	locations,
 	locationCode,
@@ -2620,7 +2669,6 @@ function Booking({
 	onCancel,
 }: {
 	locale: Locale;
-	session: Session | null;
 	reservation: Reservation | null;
 	locations: ReservationLocation[];
 	locationCode: string;
@@ -2637,14 +2685,6 @@ function Booking({
 	onCancel(): void;
 }) {
 	const copy = bookingCopy(locale);
-	if (!session) {
-		return (
-			<div className="page narrow booking-page">
-				<div className="page-title"><span>Tako Lako</span><h1>{copy.title}</h1></div>
-				<OpenInTelegramCard locale={locale} />
-			</div>
-		);
-	}
 	if (loading && !reservation && !availability) {
 		return <div className="state">{copy.loading}</div>;
 	}
@@ -2755,13 +2795,13 @@ function formatBookingDateCompact(date: string, locale: Locale): string {
 	return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
-function Qty({ value, locale, onMinus, onPlus }: { value: number; locale: Locale; onMinus: () => void; onPlus: () => void }) {
+function Qty({ value, min = 0, locale, onMinus, onPlus }: { value: number; min?: number; locale: Locale; onMinus: () => void; onPlus: () => void }) {
   const copy = clientCopy(locale);
   return (
     <div className="qty">
-      <button onClick={onMinus} aria-label={copy.minus}><Icon name="minus" size={16} /></button>
+      <button disabled={value <= min} onClick={onMinus} aria-label={copy.minus}><Icon name="minus" size={16} /></button>
       <span>{value}</span>
-      <button onClick={onPlus} aria-label={copy.plus}><Icon name="plus" size={16} /></button>
+      <button disabled={value >= 99} onClick={onPlus} aria-label={copy.plus}><Icon name="plus" size={16} /></button>
     </div>
   );
 }

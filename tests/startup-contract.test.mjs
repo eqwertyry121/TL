@@ -245,3 +245,14 @@ function assertIncludes(source, needle) {
 function assertNotIncludes(source, needle) {
   assert.ok(!source.includes(needle), `expected source not to include ${needle}`);
 }
+
+test("public preview routes guests to DEV before displaying authenticated time slots", () => {
+  const app = readSource("apps/client/src/App.tsx");
+  assertIncludes(app, "cartLines.length > 0 && !token ? accountPrompt");
+  assertIncludes(app, "!token && !inCart && !menuVisible ? accountPrompt");
+  const prompt = sliceBetween(app, "function OpenInTelegramCard", "function TelegramBotButton");
+  assertIncludes(prompt, "if (devSandbox)");
+  assertIncludes(prompt, "/dev");
+  assertNotIncludes(prompt, "?startapp");
+  assertIncludes(app, "if (next === locale) return;");
+});

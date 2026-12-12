@@ -340,3 +340,26 @@ func TestPodbaraOnlyKeepsRetiredOrdersFulfillable(t *testing.T) {
 		t.Fatalf("legacy pickup history changed: %v", err)
 	}
 }
+
+func TestPodbaraPickupSwitchRestoresLegacyGlobalPause(t *testing.T) {
+	ctx := context.Background()
+	st, pool := newIntegrationStore(t, ctx)
+	defer pool.Close()
+	admin := bootstrapOwnerSession(t, ctx, st)
+	if _, err := pool.Exec(ctx, `UPDATE app_settings SET pickup_enabled=false WHERE id=true`); err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true, false, true} {
+		locations, err := st.ReservationLocations(ctx, admin)
+		if err != nil || len(locations) != 1 || locations[0].PickupOpen != enabled {
+			t.Fatalf("admin switch should show %v, got %v (%v)", enabled, locations, err)
+		}
+		current, err := st.SettingsForLocationWithClosure(ctx, core.CurrentLocation)
+		if err != nil || current.PickupEnabled != enabled {
+			t.Fatalf("checkout should match admin switch, got %v (%v)", current.PickupEnabled, err)
+		}
+		if _, err := st.SetPickupLocationOpen(ctx, admin, core.CurrentLocation, !enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

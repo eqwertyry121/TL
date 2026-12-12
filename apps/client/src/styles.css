@@ -1602,6 +1602,7 @@ textarea {
 
 .telegram-open-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -1642,7 +1643,7 @@ textarea {
 
 .telegram-button.compact {
   flex: 0 0 auto;
-  min-height: 2.7rem;
+  min-height: 44px;
   padding: 0.75rem 1rem;
   font-size: 0.95rem;
 }
@@ -2776,7 +2777,7 @@ body {
 .menu-group {scroll-margin-top:64px}
 .menu-group h2 {font-size:1.65rem;margin:0}
 .combo-strip {padding:0}
-.combo-strip .dish-art {min-height:0;aspect-ratio:1.87}
+.combo-strip .dish-art {min-height:0;aspect-ratio:3/2}
 .combo-pages {margin:-.6rem 0;overflow:auto}
 .combo-pages button {flex:none}
 .dish-card {display:grid;grid-template-rows:auto 1fr}

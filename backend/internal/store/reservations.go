@@ -54,6 +54,18 @@ func (s *Store) SetPickupLocationOpen(ctx context.Context, sess core.Session, co
 	if err != nil {
 		return core.ReservationLocation{}, err
 	}
+	// Older installations could also disable pickup globally. Only an explicit
+	// enable from the active restaurant may lift that flag.
+	if code == core.CurrentLocation && isOpen {
+		result, err := tx.Exec(ctx, `UPDATE app_settings SET pickup_enabled=true, version=version+1, updated_at=now()
+			WHERE id=true AND NOT pickup_enabled`)
+		if err != nil {
+			return core.ReservationLocation{}, err
+		}
+		if result.RowsAffected() > 0 {
+			location.PickupOpen = false
+		}
+	}
 	if location.PickupOpen != isOpen {
 		if _, err := tx.Exec(ctx, `UPDATE reservation_locations SET pickup_open=$2, version=version+1, updated_at=now() WHERE code=$1`, code, isOpen); err != nil {
 			return core.ReservationLocation{}, err
@@ -86,7 +98,9 @@ func (s *Store) ReservationLocations(ctx context.Context, sess core.Session) ([]
 }
 
 func (s *Store) Locations(ctx context.Context) ([]core.ReservationLocation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+reservationLocationColumns+`
+	rows, err := s.pool.Query(ctx, `SELECT code, name, address, max_guests, booking_mode, is_open,
+		pickup_open AND (SELECT pickup_enabled FROM app_settings WHERE id=true),
+		seat_capacity, slot_step_minutes, duration_minutes, advance_days, version
 		FROM reservation_locations WHERE NOT retired ORDER BY code`)
 	if err != nil {
 		return nil, err
