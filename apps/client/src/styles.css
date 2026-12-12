@@ -2788,7 +2788,15 @@ body {
 .dish-card .meta-row {flex-wrap:wrap;gap:.15rem}
 .dish-card .meta-row strong {font-size:1rem}
 .dish-card.in-cart {border-color:var(--accent)}
-.dish-card:has(.link-title:active),button:active:not(:disabled) {filter:brightness(.94)}
+/* A filter on the title itself would shrink its absolute hit area mid-press. */
+.dish-card:has(.link-title:active),
+button:active:not(:disabled):not(.link-title) {
+  filter: brightness(.94);
+}
+.dish-card .link-title:focus-visible::after {
+  box-shadow: inset 0 0 0 3px var(--accent);
+  border-radius: var(--radius-md);
+}
 .qty {grid-template-columns:minmax(44px,1fr) minmax(1.3rem,1fr) minmax(44px,1fr)}
 .sheet {
   width:min(100%,32rem); max-width:none; max-height:92dvh; margin:auto auto 0;
