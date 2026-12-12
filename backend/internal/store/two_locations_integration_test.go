@@ -15,6 +15,7 @@ func TestTwoKitchensShareOneCourier(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 	admin := bootstrapOwnerSession(t, ctx, st)
 	if _, err := pool.Exec(ctx, `UPDATE app_settings SET cash_location_required=false,delivery_enabled=true,
 		delivery_minimum_order_minor=0,delivery_last_target_time='12:30'`); err != nil {

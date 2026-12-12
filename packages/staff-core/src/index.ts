@@ -437,3 +437,5 @@ function stripDemo(order: DemoOrder): Order {
   void __key;
   return clean;
 }
+
+export { laneSwipe } from "./lane-swipe";

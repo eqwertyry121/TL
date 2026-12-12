@@ -21,18 +21,11 @@ test("client copy covers the primary customer flow in every locale", () => {
   }
 });
 
-test("delivery closure notice is localized and limited to the home screen when delivery is disabled", async () => {
-  const expected = {
-    ru: "Доставка временно закрыта. Самовывоз доступен при оформлении заказа. Приходите в кафе или заказывайте через другие службы доставки.",
-    sr: "Dostava je privremeno obustavljena. Lično preuzimanje je dostupno pri poručivanju. Posetite nas u restoranu ili naručite preko drugih dostavnih službi.",
-    en: "Delivery is temporarily unavailable. Pickup is available at checkout. Visit the cafe or order through other delivery services.",
-  };
-  for (const [locale, text] of Object.entries(expected)) {
-    assert.equal(clientCopy(locale).deliveryTemporarilyClosed, text);
-  }
-
+test("pickup-only indication fits the header in all three languages", async () => {
   const source = await readFile(new URL("../apps/client/src/App.tsx", import.meta.url), "utf8");
-  assert.match(source, /route\.name === "menu" && !locationDayOff && data\.runtime\?\.delivery_enabled === false[\s\S]*?ui\.deliveryTemporarilyClosed/);
+  assert.match(source, /runtime\.accepting_orders && !runtime\.delivery_enabled && runtime\.pickup_enabled/);
+  for (const label of ["Только самовывоз", "Samo preuzimanje", "Pickup only"]) assert.ok(source.includes(label));
+  assert.doesNotMatch(source, /deliveryTemporarilyClosed/);
 });
 
 test("shared menu portion labels follow the selected locale", () => {

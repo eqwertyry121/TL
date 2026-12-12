@@ -1025,6 +1025,7 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 
 	now := time.Date(2026, 8, 18, 8, 0, 0, 0, time.UTC) // Tuesday 10:00 in Belgrade.
 	date := "2026-08-19"
@@ -1032,27 +1033,27 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 	secondClient := clientSession(t, ctx, st, clientTelegramID+10)
 	thirdClient := clientSession(t, ctx, st, clientTelegramID+11)
 
-	first, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{
+	first, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "ru",
 	}, "reservation-first", now)
 	if err != nil {
 		t.Fatalf("create first reservation: %v", err)
 	}
 	assertReservationOwnerJobs(t, ctx, pool, first.ID, "reservation_created", fmt.Sprintf("reservation:%s:created", first.ID))
-	replayed, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{
+	replayed, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "ru",
 	}, "reservation-first", now)
 	if err != nil || replayed.ID != first.ID {
 		t.Fatalf("idempotent replay = (%s, %v), want %s", replayed.ID, err, first.ID)
 	}
-	_, err = st.CreateReservation(ctx, firstClient, store.CreateReservationInput{
+	_, err = st.CreateReservation(ctx, firstClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 21, Guests: 2, Locale: "ru",
 	}, "reservation-second-for-same-client", now)
 	if !errors.Is(err, core.ErrActiveReservationExists) {
 		t.Fatalf("second active reservation error = %v, want %v", err, core.ErrActiveReservationExists)
 	}
 
-	second, err := st.CreateReservation(ctx, secondClient, store.CreateReservationInput{
+	second, err := st.CreateReservation(ctx, secondClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "sr",
 	}, "reservation-second-table", now)
 	if err != nil {
@@ -1061,7 +1062,7 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 	if first.TableID == nil || second.TableID == nil || *first.TableID == *second.TableID {
 		t.Fatal("overlapping reservations were assigned to the same table")
 	}
-	_, err = st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{
+	_, err = st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "en",
 	}, "reservation-no-capacity", now)
 	if !errors.Is(err, core.ErrReservationUnavailable) {
@@ -1098,7 +1099,7 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 		t.Fatalf("cancel own reservation = (%s, %v)", cancelled.Status, err)
 	}
 	assertReservationOwnerJobs(t, ctx, pool, first.ID, "reservation_cancelled_by_client", fmt.Sprintf("reservation:%s:cancelled:CLIENT", first.ID))
-	if _, err := st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{
+	if _, err := st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "en",
 	}, "reservation-after-cancel", now); err != nil {
 		t.Fatalf("reuse released table: %v", err)
@@ -1109,6 +1110,7 @@ func TestReservationsAllowMonday(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 
 	loc, err := time.LoadLocation("Europe/Belgrade")
 	if err != nil {
@@ -1133,7 +1135,7 @@ func TestReservationsAllowMonday(t *testing.T) {
 		t.Fatalf("monday 13:00 should be available, got %+v", monday)
 	}
 
-	reservation, err := st.CreateReservation(ctx, client, store.CreateReservationInput{
+	reservation, err := st.CreateReservation(ctx, client, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 13, Guests: 2, Locale: "ru",
 	}, "reservation-monday", now)
 	if err != nil {
@@ -1567,14 +1569,14 @@ func TestPodbaraScheduleControlsPickupIndependently(t *testing.T) {
 	if _, err := st.UpdateScheduleForLocation(ctx, client, days, "podbara"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("client can change schedule: %v", err)
 	}
-	telep, err := st.Schedule(ctx)
+	telep, err := st.ScheduleForLocation(ctx, "telep")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.UpdateScheduleForLocation(ctx, admin, days, "podbara"); err != nil {
 		t.Fatal(err)
 	}
-	stillTelep, err := st.Schedule(ctx)
+	stillTelep, err := st.ScheduleForLocation(ctx, "telep")
 	if err != nil || !slices.Equal(telep, stillTelep) {
 		t.Fatalf("updating Podbara changed Telep: %+v, %v", stillTelep, err)
 	}
@@ -1600,6 +1602,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
 	category, err := st.CreateCategory(ctx, adminSession, store.UpsertCategoryInput{TitleRU: "Podbara meals", LocationCode: "podbara", Visible: true})
@@ -1614,7 +1617,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err != nil || len(podbaraMenu) != 1 || len(podbaraMenu[0].Items) != 1 || podbaraMenu[0].Items[0].ID != item.ID {
 		t.Fatalf("Podbara contains the wrong menu: %+v, %v", podbaraMenu, err)
 	}
-	telepMenu, err := st.Menu(ctx, "ru")
+	_, telepMenu, err := st.LocationMenuWithRevision(ctx, "ru", "telep")
 	if err != nil || len(telepMenu) == 0 {
 		t.Fatalf("legacy menu must keep Telep: %v", err)
 	}
@@ -1694,7 +1697,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 		t.Fatalf("closed location must reject order: %v", err)
 	}
 	locations, err := st.ReservationLocations(ctx, clientSession)
-	if err != nil || len(locations) < 2 || locations[1].PickupOpen || locations[1].IsOpen {
+	if err != nil || len(locations) < 2 || locations[0].Code != "podbara" || locations[0].PickupOpen || locations[0].IsOpen {
 		t.Fatalf("closed pickup and independently closed booking: %+v %v", locations, err)
 	}
 	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "podbara", true); err != nil {
@@ -1805,6 +1808,10 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 			t.Errorf("active admin %d did not receive a pickup alert", telegramID)
 		}
 	}
+	// Isolate the active-order guard from the temporary pickup closure tested above.
+	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "podbara", true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
@@ -1872,7 +1879,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 		"client":  2,
 	})
 
-	nextCalc, err := st.CalculateForFulfillment(ctx, clientSession, []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, core.FulfillmentPickup, now)
+	nextCalc, err := st.CalculateForMenu(ctx, clientSession, []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, core.FulfillmentPickup, store.DeliveryTimingInput{}, now, "telep")
 	if err != nil {
 		t.Fatalf("calculate pickup after collection: %v", err)
 	}
@@ -1880,14 +1887,14 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create pickup challenge after collection: %v", err)
 	}
-	nextSlots, err := st.PickupSlots(ctx, clientSession, now)
+	nextSlots, err := st.PickupSlotsForLocation(ctx, clientSession, now, "telep")
 	if err != nil || len(nextSlots.Slots) == 0 {
 		t.Fatalf("pickup slots after collection: %+v, %v", nextSlots, err)
 	}
 	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "telep", false); err != nil {
 		t.Fatal(err)
 	}
-	legacyInput := store.CreateOrderInput{
+	legacyInput := store.CreateOrderInput{MenuLocationCode: "telep",
 		CalculationToken:        nextCalc.Token,
 		CashLocationChallengeID: nextChallenge.ID.String(),
 		Phone:                   phone,
@@ -2675,8 +2682,10 @@ func newIntegrationStoreWithQueryCounter(t *testing.T, ctx context.Context) (*st
 		t.Fatalf("migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		UPDATE restaurant_schedule
-		SET closed=false, open_time='00:00', order_cutoff_time='23:59', close_time='23:59'
+        -- Delivery tests use global fees and the global enabled toggle.
+        UPDATE location_delivery_settings SET enabled=NULL WHERE location_code='podbara';
+        UPDATE restaurant_schedule
+        SET closed=false, open_time='00:00', order_cutoff_time='23:59', close_time='23:59'
 	`); err != nil {
 		pool.Close()
 		t.Fatalf("open test schedule: %v", err)
@@ -3009,4 +3018,15 @@ func orderSummaryPageContains(orders []core.OrderSummary, orderID uuid.UUID) boo
 		}
 	}
 	return false
+}
+
+// Build the former two-location dataset only for tests covering historical behavior.
+func seedLegacyLocations(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `UPDATE reservation_locations SET retired=false WHERE code='telep';
+ UPDATE categories SET location_code='telep';
+ UPDATE location_delivery_settings SET enabled=false WHERE location_code='podbara';
+ ALTER TABLE staff ALTER COLUMN kitchen_locations SET DEFAULT ARRAY['telep','podbara']::text[];`); err != nil {
+		t.Fatal(err)
+	}
 }

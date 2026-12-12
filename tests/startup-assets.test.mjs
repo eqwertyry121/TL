@@ -87,7 +87,8 @@ test("client root fallback with Telegram initData does not trigger a second docu
   const appBody = sliceBetween(source, "export function App()", "function ClientMiniApp(");
 
   assertIncludes(appBody, "isPortalPath() && !rawInitData()");
-  assertIncludes(appBody, "if (!location) return <LocationEntry");
+  assertNotIncludes(source, "LocationEntry");
+  assertIncludes(source, "<CategoryBar groups={groups}");
   assertNotIncludes(source, "window.location.replace(`/main");
   assertNotIncludes(source, "function TelegramMainRedirect");
 });
@@ -126,7 +127,7 @@ test("client day-off overlay lets customers browse the current menu without open
   assertIncludes(source, "dayOffOverlayOpen={dayOffBlocked}");
   assertIncludes(overlay, "onViewMenu");
   assertIncludes(overlay, 'type="button"');
-  assertIncludes(overlay, 't(locale, "viewMenu")');
+  assertIncludes(overlay, '"Понятно"');
 });
 
 test("the location holiday names the branch and can be dismissed", () => {
@@ -134,10 +135,10 @@ test("the location holiday names the branch and can be dismissed", () => {
   assertIncludes(source, '["weekly_day_off", "location_day_off"]');
   assertIncludes(source, 'location.code === "podbara" ? "Подбаре" : "Телепе"');
   assertIncludes(source, '"Заказы не принимаем."');
-  assertIncludes(source, 'const nextOpening = location ? ""');
-  assertIncludes(source, 'onClick={onChangeLocation}');
+  assertNotIncludes(source, 'className="next-opening"');
+  assertNotIncludes(source, 'onClick={onChangeLocation}');
   assertIncludes(source, 'onClick={onViewMenu}');
-  assertIncludes(source, '"Закрыть"');
+  assertIncludes(source, '"Понятно"');
 });
 
 test("client shows combos inline without a separate transition control", () => {
@@ -168,18 +169,16 @@ test("client shows combos inline without a separate transition control", () => {
   assertIncludes(styles, "grid-template-rows: auto 1fr auto auto");
   assertIncludes(styles, ".combo-strip .dish-card");
   assertNotIncludes(sliceBetween(styles, ".combo-strip .dish-body", ".combo-strip .link-title"), "height: 100%");
-  assertIncludes(menuBody, "showBadge={!combo}");
-  assertIncludes(menuBody, 'className="combo-savings-inline"');
+  assertIncludes(menuBody, "showBadge={false}");
+  assertNotIncludes(menuBody, 'className="combo-savings-inline"');
   assertIncludes(styles, ".combo-strip .link-title");
   assertIncludes(menuBody, "combo-card");
   assertIncludes(source, 'isComboCategory(item.category_id)');
   assertNotIncludes(source, 'className="combo-savings-badge"');
-  assertIncludes(source, 'className="combo-savings-inline"');
-  assertIncludes(source, '"Выгода до 10%"');
-  assertIncludes(source, '"Ušteda do 10%"');
-  assertIncludes(source, '"Save up to 10%"');
-  assertIncludes(styles, ".combo-savings-inline");
-  assertIncludes(sliceBetween(styles, ".combo-savings-inline", ".menu-grid"), "background: transparent");
+  for (const claim of ["Выгода до 10%", "Ušteda do 10%", "Save up to 10%", "combo-savings-inline"]) {
+    assertNotIncludes(source, claim);
+  }
+  assertNotIncludes(styles, ".combo-savings-inline");
 
   const fixtures = readSource("apps/client/src/fixtures.ts");
   assertIncludes(fixtures, 'title: "Комбо"');
@@ -202,7 +201,7 @@ test("client legal pages stay available without Telegram authentication", () => 
   const legalSource = readSource("apps/client/src/legal.tsx");
   const appBody = sliceBetween(appSource, "export function App()", "function ClientMiniApp(");
 
-  assertIncludes(appBody, "if (isPublicInformationRoute(entryRoute) && !location)");
+  assertIncludes(appBody, "if (isPublicInformationRoute(entryRoute) && !rawInitData())");
   assertIncludes(appBody, "<PublicInformation route={entryRoute}");
   for (const route of ["terms", "returns", "privacy"]) {
     assertIncludes(routeSource, `if (parts[0] === "${route}")`);
@@ -212,22 +211,12 @@ test("client legal pages stay available without Telegram authentication", () => 
   assertIncludes(legalSource, "Kartična porudžbina smatra se plaćenom samo posle potvrde pružaoca platnih usluga.");
 });
 
-test("table booking keeps Telep guest buttons and supports larger parties on Podbara", () => {
-  const appSource = readSource("apps/client/src/App.tsx");
-  const styles = readSource("apps/client/src/styles.css");
-  const booking = sliceBetween(appSource, "function Booking({", "function bookingCopy");
-
-  assertIncludes(booking, 'className="booking-guest-options"');
-  assertIncludes(booking, 'role="radiogroup"');
-	assertIncludes(booking, "location.max_guests > 5");
-	assertIncludes(booking, 'className="booking-guest-select"');
-	assertIncludes(booking, "Array.from({ length: location.max_guests }");
-  assertIncludes(booking, 'role="radio"');
-  assertIncludes(booking, "aria-checked={guests === count}");
-  assertNotIncludes(booking, "guestSelectOpen");
-  assertNotIncludes(booking, 'aria-haspopup="listbox"');
-  assertIncludes(styles, "grid-template-columns: repeat(5, minmax(0, 1fr))");
-  assertIncludes(styles, ".booking-guest-options button.active");
+test("booking goes directly to Podbara with the configured range and no restaurant selector", () => {
+  const booking = sliceBetween(readSource("apps/client/src/App.tsx"), "function Booking({", "function bookingCopy");
+  assertIncludes(booking, 'className="booking-guest-select"');
+  assertIncludes(booking, "Array.from({ length: location.max_guests }");
+  assertIncludes(booking, "activeDay.minutes.map");
+  assertNotIncludes(booking, "booking-location-options");
 });
 
 function readSource(path) {

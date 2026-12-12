@@ -11,7 +11,7 @@ test("client startup uses bootstrap without private history or contact waterfall
   assertNotIncludes(bootstrapBody, "/api/v1/orders");
   assertNotIncludes(bootstrapBody, "/api/v1/contact");
   assertIncludes(appSource, "const response = await api.bootstrap(locale)");
-  assertIncludes(appSource, "if (!token || route.name !== \"checkout\" || verifiedContact?.verified) return;");
+  assertIncludes(appSource, "if (!token || !inCart || verifiedContact?.verified) return;");
   assertIncludes(appSource, "if (!token || route.name !== \"orders\") return;");
 });
 
@@ -21,7 +21,7 @@ test("client DEV sandbox never falls back to the production bot card", () => {
   assertIncludes(appSource, "const [loading, setLoading] = useState(!data.runtime)");
   assertIncludes(appSource, "setLoading(true)");
   assertIncludes(appSource, "devSandbox ? <DevSandboxUnavailable locale={locale} /> : <PublicBotLanding locale={locale} />");
-  assertIncludes(appSource, "route.name === \"menu\" && !data.session && !devSandbox");
+  assertIncludes(appSource, "route.name === \"menu\" && data.runtime && !data.session && !devSandbox");
 });
 
 test("only the primary DEV owner can bypass the active-order checkout lock", () => {
@@ -29,7 +29,7 @@ test("only the primary DEV owner can bypass the active-order checkout lock", () 
 
   assertIncludes(appSource, "const allowConcurrentDevOrders = devSandbox && data.session?.telegram_user_id === 1048084234");
   assertIncludes(appSource, "if (activeOrder && !allowConcurrentDevOrders)");
-  assertIncludes(appSource, "activeOrder={allowConcurrentDevOrders ? undefined : activeOrder}");
+  assertIncludes(appSource, "route.name === \"cart\" || route.name === \"checkout\"");
   assertIncludes(appSource, "activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock");
 });
 
@@ -38,7 +38,7 @@ test("client checkout does not collect or require a phone", () => {
   const checkoutBody = sliceBetween(appSource, "function Checkout(", "function deliveryTimingCopy");
   const submitBody = sliceBetween(appSource, "async function submitOrder()", "  async function submitAddition");
 
-  assertIncludes(checkoutBody, "const canSubmit = checkoutOpen && !submitting && fulfillmentAvailable && deliveryMinimumReady && addressReady && locationVerified");
+  assertIncludes(checkoutBody, "const canSubmit = !!calculation && paymentMethods.includes(paymentMethod) && checkoutOpen && !submitting && fulfillmentAvailable && deliveryMinimumReady && addressReady && locationVerified");
   assertIncludes(checkoutBody, "disabled={locationLoading}");
   assertNotIncludes(checkoutBody, 'autoComplete="tel"');
   assertNotIncludes(checkoutBody, "phoneReady");

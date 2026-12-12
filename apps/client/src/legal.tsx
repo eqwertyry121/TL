@@ -45,7 +45,7 @@ const ownerLegalDefaults = {
   taxID: "115213491",
   vatStatus: "Nije u sistemu PDV-a",
   registeredAddress: "Koste Abraševića 49, 21000 Novi Sad, Republika Srbija",
-  restaurantAddress: "Novi Sad, Republika Srbija",
+  restaurantAddress: "Temerinska 44, Novi Sad, Republika Srbija",
   email: "takolako1ns@gmail.com",
   phone: "+381 61 731 7538",
 };

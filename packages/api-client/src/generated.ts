@@ -109,7 +109,9 @@ export interface VerifiedContact {
 
 export type ReservationStatus = "CONFIRMED" | "CANCELLED";
 
-export type MenuLocationCode = "telep" | "podbara";
+/** New requests use Podbara. Past orders keep their original location. */
+export type ActiveLocationCode = "podbara";
+export type MenuLocationCode = "telep" | ActiveLocationCode;
 
 export interface RestaurantLocation {
   code: "telep" | "podbara";

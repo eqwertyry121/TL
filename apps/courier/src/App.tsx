@@ -1,8 +1,9 @@
+import { laneSwipe } from "@tk-delivery/staff-core";
 import type { Order, Role } from "@tk-delivery/api-client/generated";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
-import { clientLabel, courierEtaLink, courierTimeText, createStaffApi, isAuthError, mapLink, money, openTelegramLink, paymentText, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
+import { clientLabel, courierEtaLink, courierTimeText, createStaffApi, isAuthError, mapLink, openTelegramLink, paymentText, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
 import { AlertTriangle, Check, Copy, MapPin, MoreVertical, Phone, RefreshCw, RotateCcw, WifiOff } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -25,6 +26,9 @@ export function App() {
   const [offline, setOffline] = useState(false);
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState("");
+  const actionLock = useRef(false);
+  const revision = useRef(0);
+  const gestures = useRef(laneSwipe((next) => setActiveLane(next ? "now" : "later"))).current;
   const [etaBusy, setEtaBusy] = useState("");
   const [activeLane, setActiveLane] = useState<CourierLane>("later");
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -79,13 +83,15 @@ export function App() {
   }
 
   async function refresh(signal?: AbortSignal, authToken = token) {
+    const request = ++revision.current;
     try {
       const response = await withAuth((currentToken) => api.listCourierOrders(currentToken, signal), authToken);
+      if (signal?.aborted || request !== revision.current) return;
       setOrders((current) => sameOrderSnapshot(current, response.orders) ? current : response.orders);
       lastUpdatedRef.current = new Date();
       setOffline(false);
     } catch {
-      if (signal?.aborted) return;
+      if (signal?.aborted || request !== revision.current) return;
       setOffline(true);
     }
   }
@@ -111,26 +117,31 @@ export function App() {
 
   async function markDelivered(order: Order) {
     const cash = order.payment_method === "cash" && order.payment_status !== "PAID";
+    if (actionLock.current) return;
+    actionLock.current = true;
     const confirmed = await askConfirm({
       title: `Заказ #${order.public_number} доставлен?`,
       confirmLabel: cash ? "Доставлено и оплачено" : "Доставлено",
     });
-    if (!confirmed) return;
+    if (!confirmed) { actionLock.current = false; return; }
     markSeen(order.id);
     setBusy(order.id);
     setActionError("");
     try {
       await withAuth((authToken) => api.markDelivered(authToken, order.id, `delivered-${order.id}-${order.version}`, order.version));
+      ++revision.current;
       setOrders((current) => current.filter((entry) => entry.id !== order.id));
     } catch (err) {
       setActionError(staffActionErrorText(err));
       await refresh();
     } finally {
+      actionLock.current = false;
       setBusy("");
     }
   }
 
   async function sendETA(order: Order, minutes: number) {
+    if (etaBusy || actionLock.current) return;
     markSeen(order.id);
     const telegramLink = courierEtaLink(order, minutes);
     if (telegramLink) {
@@ -152,12 +163,14 @@ export function App() {
   }
 
   async function startDelivery(order: Order) {
-    if (order.courier_started_at || busy) return false;
+    if (order.courier_started_at || actionLock.current) return false;
+    actionLock.current = true;
     markSeen(order.id);
     setBusy(order.id);
     setActionError("");
     try {
       const updated = await withAuth((authToken) => api.startCourierDelivery(authToken, order.id, `courier-start-${order.id}-${order.version}`, order.version));
+      ++revision.current;
       setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
       setActiveLane("now");
       return true;
@@ -166,22 +179,26 @@ export function App() {
       await refresh();
       return false;
     } finally {
+      actionLock.current = false;
       setBusy("");
     }
   }
 
   async function resetDelivery(order: Order) {
-    if (!order.courier_started_at || busy) return;
+    if (!order.courier_started_at || actionLock.current) return;
+    actionLock.current = true;
     setBusy(order.id);
     setActionError("");
     try {
       const updated = await withAuth((authToken) => api.resetCourierDelivery(authToken, order.id, `courier-reset-${order.id}-${order.version}`, order.version));
+      ++revision.current;
       setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
       setActiveLane("later");
     } catch (err) {
       setActionError(staffActionErrorText(err));
       await refresh();
     } finally {
+      actionLock.current = false;
       setBusy("");
     }
   }
@@ -206,7 +223,7 @@ export function App() {
           <span>Везу сейчас</span><b>{nowOrders.length}</b>
         </button>
       </nav>
-      <main className={`courier-board active-${activeLane}`}>
+      <main {...gestures} className={`courier-board active-${activeLane}`}>
         <CourierLaneColumn
           lane="later"
           title="Отвезти"
@@ -293,12 +310,11 @@ function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, o
         {(order.delivery_requested_at || order.estimated_ready_at) && <div className="delivery-timing-compact">{order.delivery_requested_at && <span>Клиент просил к ~{new Date(order.delivery_requested_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>}{order.estimated_ready_at && <span>Кухня ожидала ~{new Date(order.estimated_ready_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>}</div>}
         <div className="address-compact"><MapPin size={18} /><span><strong>Забрать</strong> · {order.menu_location_code === "podbara" ? "Подбара" : "Телеп"}{order.dispatch_address && ` · ${order.dispatch_address}`}</span></div>
         <div className="address-compact"><MapPin size={18} /><span><strong>Отвезти</strong> · {order.address || "Адрес не указан"}</span></div>
-        {order.phone ? <a className="phone-compact" href={`tel:${order.phone}`} onClick={(event) => event.stopPropagation()}><Phone size={18} /><span>{order.phone}</span></a> : <div className="phone-compact is-disabled"><Phone size={18} /><span>Телефон не указан</span></div>}
+        {order.phone ? <a className="phone-compact" href={`tel:${order.phone}`} onClick={(event) => event.stopPropagation()}><Phone size={18} /><span>{order.phone}</span></a> : null}
         <ul className="items-compact" aria-label={`Состав заказа #${order.public_number}`}>
           {order.items.map((item, index) => <li key={`${item.menu_item_id}-${index}`}><b>{item.quantity}×</b><span>{item.snapshot_title}</span></li>)}
         </ul>
         <div className="courier-footer">
-          <div className="cash-compact">{order.payment_method === "cash" ? money(order.total_minor) : "ОПЛАЧЕН"}</div>
           <button className="primary compact-action" disabled={busy} onClick={(event) => {
             event.stopPropagation();
             if (order.courier_started_at) void onDelivered(order);
@@ -306,8 +322,8 @@ function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, o
           }}><Check size={20} />{order.courier_started_at ? "ДОСТАВЛЕНО" : "ВЕЗУ"}</button>
         </div>
         <div className="eta compact-eta" onClick={(event) => event.stopPropagation()}>
-          <span>Сообщить ETA:</span>
-          <div>{[5, 10, 15, 20].map((minutes) => <button key={minutes} disabled={etaBusy === `${order.id}:${minutes}`} title={courierEtaLink(order, minutes) ? "Открыть ЛС с готовым сообщением" : "У клиента нет username, отправим через bot"} onClick={() => void onETA(order, minutes)}>{minutes} мин</button>)}</div>
+          <span>Буду через</span>
+          <div>{[5, 10, 15, 20].map((minutes) => <button key={minutes} disabled={!!etaBusy || busy} title={courierEtaLink(order, minutes) ? "Открыть ЛС с готовым сообщением" : "У клиента нет username, отправим через bot"} onClick={() => void onETA(order, minutes)}>{minutes} мин</button>)}</div>
         </div>
       </div>
     </article>

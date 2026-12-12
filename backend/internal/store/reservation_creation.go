@@ -35,7 +35,7 @@ func reservationDateAndTime(dateText string, minute, duration int, now time.Time
 }
 
 func lockReservationLocation(ctx context.Context, tx pgx.Tx, code string) (core.ReservationLocation, error) {
-	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code=$1 FOR UPDATE`, code))
+	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1 FOR UPDATE`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationLocation{}, core.ErrInvalidInput
 	}

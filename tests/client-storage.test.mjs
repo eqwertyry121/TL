@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   clearCart,
+  repeatCart,
   loadCachedPublicData,
   loadCart,
   loadCheckoutDraft,
@@ -22,7 +23,7 @@ test("empty menu categories from API and cached data remain usable", () => {
     const categories = [{ id: "empty", title: "Empty", sort_order: 1, items: null }, { id: "full", title: "Full", sort_order: 2, items: [{ id: "dish" }] }];
     assert.deepEqual(normalizeMenuCategories(categories)[0].items, []);
     assert.equal(normalizeMenuCategories(categories)[1].items[0].id, "dish");
-    localStorage.setItem("tk.menu.v2.ru", JSON.stringify({ version: 2, locale: "ru", menu_revision: 1, categories, savedAt: new Date().toISOString() }));
+    localStorage.setItem("tk.menu.v2.ru.podbara", JSON.stringify({ version: 2, locale: "ru", menu_revision: 1, categories, savedAt: new Date().toISOString() }));
     const cached = loadCachedPublicData("ru");
     assert.deepEqual(cached?.categories[0].items, []);
     assert.equal(cached?.categories[1].items[0].id, "dish");
@@ -46,14 +47,14 @@ test("public menu cache is isolated per locale and clears the legacy shared key"
   }
 });
 
-test("switching menus keeps the saved cart and menu scoped to their location", () => {
+test("default Podbara never reuses the retired cart or menu", () => {
   const env = installLocalStorage();
   try {
-    saveCart({ version: 1, lines: { telepDish: { itemId: "telepDish" } } });
+    saveCart({ version: 1, lines: { telepDish: { itemId: "telepDish" } } }, "telep");
     saveCart({ version: 1, lines: { podbaraDish: { itemId: "podbaraDish" } } }, "podbara");
-    saveCachedPublicData("ru", 11, [{ id: "telep-menu" }]);
+    saveCachedPublicData("ru", 11, [{ id: "telep-menu" }], "telep");
     saveCachedPublicData("ru", 11, [{ id: "podbara-menu" }], "podbara");
-    assert.deepEqual(Object.keys(loadCart("podbara").lines), ["podbaraDish"]);
+    assert.deepEqual(Object.keys(loadCart().lines), ["podbaraDish"]);
     assert.equal(loadCachedPublicData("ru", "podbara")?.categories[0].id, "podbara-menu");
     clearCart("podbara");
     assert.deepEqual(loadCart("podbara").lines, {});
@@ -65,11 +66,11 @@ test("switching menus keeps the saved cart and menu scoped to their location", (
 test("public menu cache safely removes corrupt, old-schema and expired entries", () => {
   const env = installLocalStorage();
   try {
-    localStorage.setItem("tk.menu.v2.ru", "{not json");
+    localStorage.setItem("tk.menu.v2.ru.podbara", "{not json");
     assert.equal(loadCachedPublicData("ru"), null);
-    assert.equal(localStorage.getItem("tk.menu.v2.ru"), null);
+    assert.equal(localStorage.getItem("tk.menu.v2.ru.podbara"), null);
 
-    localStorage.setItem("tk.menu.v2.ru", JSON.stringify({
+    localStorage.setItem("tk.menu.v2.ru.podbara", JSON.stringify({
       version: 1,
       locale: "ru",
       menu_revision: 1,
@@ -77,9 +78,9 @@ test("public menu cache safely removes corrupt, old-schema and expired entries",
       savedAt: new Date().toISOString(),
     }));
     assert.equal(loadCachedPublicData("ru"), null);
-    assert.equal(localStorage.getItem("tk.menu.v2.ru"), null);
+    assert.equal(localStorage.getItem("tk.menu.v2.ru.podbara"), null);
 
-    localStorage.setItem("tk.menu.v2.ru", JSON.stringify({
+    localStorage.setItem("tk.menu.v2.ru.podbara", JSON.stringify({
       version: 2,
       locale: "ru",
       menu_revision: 1,
@@ -87,7 +88,7 @@ test("public menu cache safely removes corrupt, old-schema and expired entries",
       savedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString(),
     }));
     assert.equal(loadCachedPublicData("ru"), null);
-    assert.equal(localStorage.getItem("tk.menu.v2.ru"), null);
+    assert.equal(localStorage.getItem("tk.menu.v2.ru.podbara"), null);
   } finally {
     env.restore();
   }
@@ -195,3 +196,15 @@ function installThrowingStorage() {
     },
   };
 }
+
+test("repeat uses today's price, current minimum and flags missing dishes", () => {
+  const item = { menu_item_id: "a", snapshot_title: "A", unit_price_minor: 100, quantity: 1 };
+  const result = repeatCart([item, item, { ...item, menu_item_id: "b", snapshot_title: "B" }], [
+    { items: [{ id: "a", title: "A2", price_minor: 200, version: 3, min_quantity: 5 }] },
+  ]);
+  assert.equal(result.changed, true);
+  assert.equal(result.cart.lines.a.quantity, 5);
+  assert.equal(result.cart.lines.a.unitPriceMinor, 200);
+  assert.equal(result.cart.lines.b.menuVersion, 0);
+  assert.equal(result.cart.lines.b.title, "B");
+});

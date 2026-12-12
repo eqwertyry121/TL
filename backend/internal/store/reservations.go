@@ -47,7 +47,7 @@ func (s *Store) SetPickupLocationOpen(ctx context.Context, sess core.Session, co
 		return core.ReservationLocation{}, err
 	}
 	defer rollback(ctx, tx)
-	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code=$1 FOR UPDATE`, code))
+	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1 FOR UPDATE`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationLocation{}, core.ErrInvalidInput
 	}
@@ -87,7 +87,7 @@ func (s *Store) ReservationLocations(ctx context.Context, sess core.Session) ([]
 
 func (s *Store) Locations(ctx context.Context) ([]core.ReservationLocation, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+reservationLocationColumns+`
-		FROM reservation_locations ORDER BY CASE code WHEN 'telep' THEN 0 ELSE 1 END, code`)
+		FROM reservation_locations WHERE NOT retired ORDER BY code`)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Store) SetReservationLocationOpen(ctx context.Context, sess core.Sessio
 		return core.ReservationLocation{}, err
 	}
 	defer rollback(ctx, tx)
-	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code=$1 FOR UPDATE`, code))
+	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1 FOR UPDATE`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationLocation{}, core.ErrInvalidInput
 	}
@@ -142,7 +142,7 @@ func (s *Store) ReservationAvailability(ctx context.Context, sess core.Session, 
 		return core.ReservationAvailability{}, core.ErrForbidden
 	}
 	locationCode = reservationLocationCode(locationCode)
-	location, err := scanReservationLocation(s.pool.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code=$1`, locationCode))
+	location, err := scanReservationLocation(s.pool.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1`, locationCode))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationAvailability{}, core.ErrInvalidInput
 	}
@@ -275,7 +275,7 @@ func reservationSeatsAvailable(date string, start, end, capacity, guests int, oc
 func reservationLocationCode(code string) string {
 	code = strings.TrimSpace(code)
 	if code == "" {
-		return "telep" // Compatibility with clients released before location selection.
+		return core.CurrentLocation
 	}
 	return code
 }

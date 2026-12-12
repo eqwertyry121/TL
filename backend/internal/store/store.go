@@ -498,7 +498,7 @@ func (s *Store) SessionByToken(ctx context.Context, token string) (core.Session,
 }
 
 func (s *Store) Settings(ctx context.Context) (core.Settings, error) {
-	return s.SettingsForLocation(ctx, "telep")
+	return s.SettingsForLocation(ctx, core.CurrentLocation)
 }
 
 func (s *Store) SettingsForLocation(ctx context.Context, location string) (core.Settings, error) {
@@ -517,7 +517,8 @@ func (s *Store) baseSettings(ctx context.Context) (core.Settings, error) {
 			support_text, support_phone, terms_url, max_item_quantity, max_comment_length,
 			cash_enabled, card_enabled, crypto_enabled, cash_location_required, restaurant_latitude,
 			restaurant_longitude, cash_location_radius_meters, cash_location_ttl_seconds,
-			cash_location_max_accuracy_meters, pickup_enabled, pickup_address, pickup_map_url,
+			cash_location_max_accuracy_meters, pickup_enabled,
+ (SELECT address FROM reservation_locations WHERE code='podbara'), pickup_map_url,
 			pickup_instructions_ru, pickup_instructions_sr, pickup_instructions_en,
 			pickup_min_lead_minutes, pickup_slot_minutes, pickup_max_orders_per_slot,
 			to_char(pickup_last_time, 'HH24:MI'), delivery_timing_enabled,
@@ -566,11 +567,12 @@ func (s *Store) baseSettings(ctx context.Context) (core.Settings, error) {
 	if err != nil {
 		return core.Settings{}, err
 	}
+	settings.PickupMapURL = mapURL(settings.PickupAddress)
 	return settings, nil
 }
 
 func (s *Store) Schedule(ctx context.Context) ([]core.ScheduleDay, error) {
-	return s.ScheduleForLocation(ctx, "telep")
+	return s.ScheduleForLocation(ctx, core.CurrentLocation)
 }
 
 func (s *Store) ScheduleForLocation(ctx context.Context, location string) ([]core.ScheduleDay, error) {
@@ -579,7 +581,7 @@ func (s *Store) ScheduleForLocation(ctx context.Context, location string) ([]cor
 
 func loadBusinessSchedule(ctx context.Context, q reservationRowsQueryer, location string, lock bool) ([]core.ScheduleDay, error) {
 	if location == "" {
-		location = "telep"
+		location = core.CurrentLocation
 	}
 	query := `
 		SELECT day_of_week, closed, to_char(open_time, 'HH24:MI'), to_char(order_cutoff_time, 'HH24:MI'),
@@ -689,7 +691,7 @@ func (s *Store) PickupSlotsForLocation(ctx context.Context, sess core.Session, n
 }
 
 func (s *Store) DeliverySlots(ctx context.Context, sess core.Session, now time.Time) (core.DeliverySlots, error) {
-	return s.DeliverySlotsForLocation(ctx, sess, now, "telep")
+	return s.DeliverySlotsForLocation(ctx, sess, now, core.CurrentLocation)
 }
 
 func (s *Store) DeliverySlotsForLocation(ctx context.Context, sess core.Session, now time.Time, location string) (core.DeliverySlots, error) {
@@ -1142,7 +1144,7 @@ func (s *Store) Menu(ctx context.Context, locale string) ([]core.Category, error
 }
 
 func (s *Store) MenuWithRevision(ctx context.Context, locale string) (int64, []core.Category, error) {
-	return s.LocationMenuWithRevision(ctx, locale, "telep")
+	return s.LocationMenuWithRevision(ctx, locale, core.CurrentLocation)
 }
 
 func (s *Store) LocationMenuWithRevision(ctx context.Context, locale, location string) (int64, []core.Category, error) {
@@ -1240,7 +1242,7 @@ func (s *Store) AdminCategories(ctx context.Context, sess core.Session) ([]core.
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id, c.title_ru, c.title_sr, c.title_en, c.sort_order, c.visible, c.archived,
 			COUNT(mi.id)::int AS item_count, c.version, c.created_at, c.updated_at, c.location_code
-		FROM categories c
+		FROM categories c JOIN reservation_locations r ON r.code=c.location_code AND NOT r.retired
 		LEFT JOIN menu_items mi ON mi.category_id=c.id AND mi.archived=false
 		GROUP BY c.id
 		ORDER BY c.archived, c.sort_order, c.title_ru
@@ -1273,6 +1275,7 @@ func (s *Store) AdminMenuItems(ctx context.Context, sess core.Session) ([]core.A
 			COALESCE(mm.thumbnail_path, ''), COALESCE(mm.thumbnail_width, 0), COALESCE(mm.thumbnail_height, 0),
 			COALESCE(mm.display_width, 0), COALESCE(mm.display_height, 0)
 		FROM menu_items mi
+ JOIN categories cat ON cat.id=mi.category_id JOIN reservation_locations r ON r.code=cat.location_code AND NOT r.retired
 		LEFT JOIN menu_media mm ON mm.display_path=mi.photo_path
 		ORDER BY mi.archived, mi.sort_order, mi.title_ru
 	`)
@@ -1348,7 +1351,7 @@ func (s *Store) CreateCategory(ctx context.Context, sess core.Session, input Ups
 	if !validCategoryInput(input) {
 		return core.AdminCategory{}, core.ErrInvalidInput
 	}
-	location, err := core.MenuLocation(input.LocationCode)
+	location, err := core.LiveLocation(input.LocationCode)
 	if err != nil {
 		return core.AdminCategory{}, err
 	}
@@ -1528,7 +1531,7 @@ func (s *Store) DeleteOrArchiveCategory(ctx context.Context, sess core.Session, 
 			return "", err
 		}
 		defer rollback(ctx, tx)
-		_, err = tx.Exec(ctx, `DELETE FROM categories WHERE id=$1`, id)
+		_, err = tx.Exec(ctx, `DELETE FROM categories WHERE id=$1 AND location_code IN (SELECT code FROM reservation_locations WHERE NOT retired)`, id)
 		if err != nil {
 			return "", err
 		}
@@ -1559,9 +1562,16 @@ func (s *Store) CreateMenuItem(ctx context.Context, sess core.Session, input Ups
 		return core.AdminMenuItem{}, err
 	}
 	defer rollback(ctx, tx)
+	var valid bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM categories c JOIN reservation_locations r ON c.location_code=r.code WHERE c.id=$1 AND NOT c.archived AND NOT r.retired)`, input.CategoryID).Scan(&valid); err != nil {
+		return core.AdminMenuItem{}, err
+	}
+	if !valid {
+		return core.AdminMenuItem{}, core.ErrInvalidInput
+	}
 	var id uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO menu_items (
+  INSERT INTO menu_items (
 			category_id, title_ru, title_sr, title_en, description_ru, description_sr, description_en,
 			price_minor, discount_percent, photo_path, weight_text, min_quantity, allergen_text_ru, allergen_text_sr, allergen_text_en,
 			sort_order, visible
@@ -1790,7 +1800,7 @@ func (s *Store) CalculateForFulfillment(ctx context.Context, sess core.Session, 
 }
 
 func (s *Store) CalculateForFulfillmentTiming(ctx context.Context, sess core.Session, input []core.CartItemInput, fulfillmentType core.FulfillmentType, timing DeliveryTimingInput, now time.Time) (core.Calculation, error) {
-	return s.CalculateForMenu(ctx, sess, input, fulfillmentType, timing, now, "telep")
+	return s.CalculateForMenu(ctx, sess, input, fulfillmentType, timing, now, core.CurrentLocation)
 }
 
 func (s *Store) CalculateForMenu(ctx context.Context, sess core.Session, input []core.CartItemInput, fulfillmentType core.FulfillmentType, timing DeliveryTimingInput, now time.Time, location string) (core.Calculation, error) {
@@ -1866,7 +1876,7 @@ func (s *Store) CalculateForMenu(ctx context.Context, sess core.Session, input [
 			SELECT mi.id, mi.title_ru, mi.discounted_price_minor, mi.version, mi.min_quantity
 			FROM menu_items mi
 			JOIN categories c ON c.id=mi.category_id
-			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false AND c.location_code=$2
+			WHERE mi.id=ANY($1) AND mi.visible=true AND mi.archived=false AND c.visible=true AND c.archived=false AND c.location_code=$2 AND EXISTS(SELECT FROM reservation_locations WHERE code=$2 AND NOT retired)
 	`, ids, location)
 	if err != nil {
 		return core.Calculation{}, err
@@ -1961,7 +1971,7 @@ func (s *Store) CalculateAddition(ctx context.Context, sess core.Session, orderI
 	if err != nil {
 		return core.Calculation{}, err
 	}
-	settings, err := s.SettingsForLocation(ctx, location)
+	settings, err := s.SettingsForLocationWithClosure(ctx, location)
 	if err != nil {
 		return core.Calculation{}, err
 	}
@@ -2152,7 +2162,7 @@ func (s *Store) revalidateCalculationTx(ctx context.Context, tx pgx.Tx, items []
 			AND mi.archived=false
 			AND c.visible=true
 			AND c.archived=false
-			AND c.location_code=$2
+			AND c.location_code=$2 AND EXISTS(SELECT FROM reservation_locations WHERE code=$2 AND NOT retired)
 	`, ids, location)
 	if err != nil {
 		return nil, 0, 0, 0, "", err
@@ -2812,7 +2822,7 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if fulfillmentType == core.FulfillmentPickup {
 		var pickupOpen bool
 		err := tx.QueryRow(ctx, `SELECT address, pickup_open, manually_closed
-			FROM reservation_locations WHERE code=$1 FOR SHARE`, pickupLocation).Scan(&pickupAddress, &pickupOpen, &settings.LocationDayOff)
+			FROM reservation_locations WHERE code=$1 AND NOT retired FOR SHARE`, pickupLocation).Scan(&pickupAddress, &pickupOpen, &settings.LocationDayOff)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Order{}, core.ErrInvalidInput
 		}
@@ -3913,8 +3923,9 @@ func (s *Store) AddStaff(ctx context.Context, sess core.Session, input AddStaffI
 	if input.DisplayLabel == "" {
 		input.DisplayLabel = fmt.Sprintf("%d", input.TelegramUserID)
 	}
-	if input.KitchenLocations == nil {
-		input.KitchenLocations = []string{"telep"}
+	explicitLocations := input.KitchenLocations != nil
+	if !explicitLocations {
+		input.KitchenLocations = []string{core.CurrentLocation}
 	}
 	if !validateKitchenLocations(input.KitchenLocations) {
 		return core.StaffMember{}, core.ErrInvalidInput
@@ -3971,9 +3982,9 @@ func (s *Store) AddStaff(ctx context.Context, sess core.Session, input AddStaffI
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (telegram_user_id, role)
 		DO UPDATE SET user_id=EXCLUDED.user_id, display_label=EXCLUDED.display_label,
-			active=EXCLUDED.active, kitchen_locations=EXCLUDED.kitchen_locations, updated_at=now()
+			active=EXCLUDED.active, kitchen_locations=CASE WHEN $8 THEN EXCLUDED.kitchen_locations ELSE staff.kitchen_locations END, updated_at=now()
 		RETURNING id, telegram_user_id, display_label, role, active, created_at, updated_at, kitchen_locations
-	`, user.ID, input.TelegramUserID, string(input.Role), safe(input.DisplayLabel), input.Active, sess.UserID, input.KitchenLocations).Scan(
+	`, user.ID, input.TelegramUserID, string(input.Role), safe(input.DisplayLabel), input.Active, sess.UserID, input.KitchenLocations, explicitLocations).Scan(
 		&member.ID,
 		&member.TelegramUserID,
 		&member.DisplayLabel,
@@ -4618,6 +4629,10 @@ func (s *Store) AddOrderItems(ctx context.Context, sess core.Session, orderID uu
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Order{}, core.ErrForbidden
 	}
+	if err != nil {
+		return core.Order{}, err
+	}
+	err = tx.QueryRow(ctx, `SELECT manually_closed OR retired FROM reservation_locations WHERE code=$1 FOR SHARE`, location).Scan(&settings.LocationDayOff)
 	if err != nil {
 		return core.Order{}, err
 	}
@@ -5343,7 +5358,7 @@ func (s *Store) OrderByID(ctx context.Context, orderID uuid.UUID, includePII boo
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return core.Order{}, err
 	}
-	settings, err := s.SettingsForLocation(ctx, order.MenuLocationCode)
+	settings, err := s.SettingsForLocationWithClosure(ctx, order.MenuLocationCode)
 	if err != nil {
 		return core.Order{}, err
 	}
@@ -5433,7 +5448,7 @@ func (s *Store) attachAdditionState(order *core.Order, settings core.Settings) {
 			until = cookAt
 		}
 	}
-	if order.FulfillmentStatus != core.StatusNew {
+	if settings.LocationDayOff || order.FulfillmentStatus != core.StatusNew {
 		order.AddItemsReason = "status"
 		return
 	}
@@ -5796,28 +5811,19 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 		return nil, err
 	}
 	var settings core.Settings
-	var podbaraSchedule []core.ScheduleDay
 	for index := range orders {
 		order := &orders[index]
-		if order.FulfillmentStatus == core.StatusNew && order.PaymentMethod == core.PaymentCash && order.LatestAddition == nil {
-			if settings.Schedule == nil {
-				settings, err = s.Settings(ctx)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if order.MenuLocationCode == "podbara" && podbaraSchedule == nil {
-				podbaraSchedule, err = s.ScheduleForLocation(ctx, "podbara")
-				if err != nil {
-					return nil, err
-				}
+		if order.MenuLocationCode != core.CurrentLocation {
+			order.AddItemsReason = "status"
+			continue
+		}
+		if order.FulfillmentStatus == core.StatusNew && order.PaymentMethod == core.PaymentCash && order.LatestAddition == nil && settings.Schedule == nil {
+			settings, err = s.Settings(ctx)
+			if err != nil {
+				return nil, err
 			}
 		}
-		orderSettings := settings
-		if order.MenuLocationCode == "podbara" && podbaraSchedule != nil {
-			orderSettings.Schedule = podbaraSchedule
-		}
-		s.attachAdditionState(order, orderSettings)
+		s.attachAdditionState(order, settings)
 	}
 	return orders, nil
 }
@@ -5872,7 +5878,7 @@ func (s *Store) adminCategoryByID(ctx context.Context, id uuid.UUID) (core.Admin
 	err := s.pool.QueryRow(ctx, `
 		SELECT c.id, c.title_ru, c.title_sr, c.title_en, c.sort_order, c.visible, c.archived,
 			COUNT(mi.id)::int AS item_count, c.version, c.created_at, c.updated_at, c.location_code
-		FROM categories c
+		FROM categories c JOIN reservation_locations r ON r.code=c.location_code AND NOT r.retired
 		LEFT JOIN menu_items mi ON mi.category_id=c.id AND mi.archived=false
 		WHERE c.id=$1
 		GROUP BY c.id
@@ -5893,6 +5899,7 @@ func (s *Store) adminMenuItemByID(ctx context.Context, id uuid.UUID) (core.Admin
 			COALESCE(mm.thumbnail_path, ''), COALESCE(mm.thumbnail_width, 0), COALESCE(mm.thumbnail_height, 0),
 			COALESCE(mm.display_width, 0), COALESCE(mm.display_height, 0)
 		FROM menu_items mi
+ JOIN categories cat ON cat.id=mi.category_id JOIN reservation_locations r ON r.code=cat.location_code AND NOT r.retired
 		LEFT JOIN menu_media mm ON mm.display_path=mi.photo_path
 		WHERE mi.id=$1
 	`, id).Scan(

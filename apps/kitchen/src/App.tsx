@@ -1,4 +1,5 @@
-import type { MenuLocationCode, Order, Role } from "@tk-delivery/api-client/generated";
+import { laneSwipe } from "@tk-delivery/staff-core";
+import type { Order, Role } from "@tk-delivery/api-client/generated";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
@@ -30,11 +31,13 @@ export function App() {
   const [offline, setOffline] = useState(false);
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState("");
+  const actionLock = useRef(false);
+  const revision = useRef(0);
+  const gestures = useRef(laneSwipe((next) => setActiveWindow(next ? "delivery" : "pickup"))).current;
   const [etaBusy, setEtaBusy] = useState("");
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
-  const [activeWindow, setActiveWindow] = useState<"delivery" | "pickup">("delivery");
-  const [location, setLocation] = useState<MenuLocationCode>("telep");
-  const [locations, setLocations] = useState<MenuLocationCode[]>(['telep', 'podbara']);
+  const [activeWindow, setActiveWindow] = useState<"delivery" | "pickup">("pickup");
+
   const seenIdsRef = useRef(loadSeenOrderIds(kitchenSeenOrdersKey));
   const notifiedIds = useRef(new Set<string>());
   const dueAlertedIds = useRef(new Set<string>());
@@ -102,16 +105,11 @@ export function App() {
     setConfirmDialog(null);
   }
 
-  function applyLocations(next?: MenuLocationCode[]) {
-    if (!next?.length) return;
-    setLocations(next);
-    setLocation((current) => next.includes(current) ? current : next[0]);
-  }
-
   async function refresh(signal?: AbortSignal, authToken = token) {
+    const request = ++revision.current;
     try {
       const response = await withAuth((currentToken) => api.listKitchenOrders(currentToken, signal), authToken);
-      applyLocations(response.kitchen_locations);
+      if (signal?.aborted || request !== revision.current) return;
       const incoming = response.orders.filter((order) => !seenIdsRef.current.has(seenKey(order)) && !notifiedIds.current.has(seenKey(order)));
       response.orders.forEach((order) => notifiedIds.current.add(seenKey(order)));
       incoming.filter((order) => order.fulfillment_type === "pickup" && order.fulfillment_status === "NEW" && pickupCookTimestamp(order) <= Date.now())
@@ -121,7 +119,7 @@ export function App() {
       lastUpdatedRef.current = new Date();
       setOffline(false);
     } catch {
-      if (signal?.aborted) return;
+      if (signal?.aborted || request !== revision.current) return;
       setOffline(true);
     }
   }
@@ -131,8 +129,10 @@ export function App() {
     api.bootstrap("KITCHEN").then((response) => {
       if (stopped) return;
       applySession(response.session);
-      applyLocations(response.kitchen_locations);
       setOrders(response.orders);
+      if (response.orders.length && response.orders.every(order => order.fulfillment_type === "delivery")) {
+        setActiveWindow("delivery");
+      }
       lastUpdatedRef.current = new Date();
     }).catch(() => setOffline(true));
     return () => {
@@ -175,17 +175,20 @@ export function App() {
 
   async function markReady(order: Order) {
     const pickup = order.fulfillment_type === "pickup";
+    if (actionLock.current) return;
+    actionLock.current = true;
     const confirmed = await askConfirm({
       title: `Заказ #${order.public_number} готов?`,
       confirmLabel: pickup ? "Готов к самовывозу" : "Передать курьеру",
     });
-    if (!confirmed) return;
+    if (!confirmed) { actionLock.current = false; return; }
     markSeen(order);
     setBusy(order.id);
     setActionError("");
     try {
       const updated = await withAuth((authToken) => api.markReady(authToken, order.id, `ready-${order.id}-${order.version}`, order.version));
       markSeen(updated);
+      ++revision.current;
       setOrders((current) => pickup
         ? current.map((entry) => entry.id === updated.id ? updated : entry)
         : current.filter((entry) => entry.id !== order.id));
@@ -193,6 +196,7 @@ export function App() {
       setActionError(staffActionErrorText(err));
       await refresh();
     } finally {
+      actionLock.current = false;
       setBusy("");
     }
   }
@@ -208,6 +212,7 @@ export function App() {
         ...(estimatedReadyAt ? { estimated_ready_at: estimatedReadyAt } : { ready_in_minutes: minutes }),
         expected_version: order.version,
       }, `eta-${order.id}-${order.version}-${minutes || estimatedReadyAt}`));
+      ++revision.current;
       setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
     } catch (err) {
       setActionError(staffActionErrorText(err));
@@ -219,21 +224,25 @@ export function App() {
 
   async function markPickupCollected(order: Order) {
     const cash = order.payment_method === "cash" && order.payment_status !== "PAID";
+    if (actionLock.current) return;
+    actionLock.current = true;
     const confirmed = await askConfirm({
       title: `Заказ #${order.public_number} забран?`,
       confirmLabel: cash ? "Забран и оплачен" : "Забран",
     });
-    if (!confirmed) return;
+    if (!confirmed) { actionLock.current = false; return; }
     markSeen(order);
     setBusy(order.id);
     setActionError("");
     try {
       await withAuth((authToken) => api.markPickupCollected(authToken, order.id, `picked-up-${order.id}-${order.version}`, order.version));
+      ++revision.current;
       setOrders((current) => current.filter((entry) => entry.id !== order.id));
     } catch (err) {
       setActionError(staffActionErrorText(err));
       await refresh();
     } finally {
+      actionLock.current = false;
       setBusy("");
     }
   }
@@ -242,7 +251,7 @@ export function App() {
     <div className="app">
       <header className="header">
         <div>
-          <h1>Кухня · {location === "podbara" ? "Подбара" : "Телеп"}{devSandbox && <span className="dev-environment-badge">DEV</span>}</h1>
+          <h1>Кухня{devSandbox && <span className="dev-environment-badge">DEV</span>}</h1>
           <LastUpdatedText valueRef={lastUpdatedRef} empty="Ожидание заказов" prefix="Обновлено" />
         </div>
         <button className="icon" onClick={() => void refresh()} aria-label="Обновить"><RefreshCw size={20} /></button>
@@ -250,17 +259,13 @@ export function App() {
       {offline && <div className="status bad"><WifiOff size={18} /><span>Нет связи с сервером</span></div>}
       {actionError && <div className="status bad"><AlertTriangle size={18} /><span>{actionError}</span></div>}
       {isOwnerTelegramId(telegramUserId) && <OwnerRoleSwitch activeRole="KITCHEN" />}
-      {locations.length > 1 && <nav className="kitchen-window-tabs location-queue-tabs" aria-label="Кухня">
-        {locations.map((code) => <button key={code} aria-pressed={location === code} className={location === code ? "active" : ""} onClick={() => setLocation(code)}>{code === "podbara" ? "ПОДБАРА" : "ТЕЛЕП"}</button>)}
-      </nav>}
       <nav className="kitchen-window-tabs" aria-label="Тип заказов">
-        <button className={activeWindow === "delivery" ? "active" : ""} onClick={() => setActiveWindow("delivery")}>ДОСТАВКА <b>{sortedDeliveryOrders.filter((order) => (order.menu_location_code || "telep") === location).length}</b></button>
-        <button className={activeWindow === "pickup" ? "active" : ""} onClick={() => setActiveWindow("pickup")}>САМОВЫВОЗ <b>{[...sortedPickupOrders, ...sortedPickupReadyOrders].filter((order) => (order.menu_location_code || "telep") === location).length}</b></button>
+        <button aria-pressed={activeWindow === "pickup"} className={activeWindow === "pickup" ? "active" : ""} onClick={() => setActiveWindow("pickup")}>САМОВЫВОЗ <b>{[...sortedPickupOrders, ...sortedPickupReadyOrders].length}</b></button>
+        <button aria-pressed={activeWindow === "delivery"} className={activeWindow === "delivery" ? "active" : ""} onClick={() => setActiveWindow("delivery")}>ДОСТАВКА <b>{sortedDeliveryOrders.length}</b></button>
       </nav>
-      <main className="lane-list">
+      <main {...gestures} className="lane-list">
         {(() => {
-          const selected = (activeWindow === "delivery" ? sortedDeliveryOrders : [...sortedPickupOrders, ...sortedPickupReadyOrders])
-            .filter((order) => (order.menu_location_code || "telep") === location);
+          const selected = (activeWindow === "delivery" ? sortedDeliveryOrders : [...sortedPickupOrders, ...sortedPickupReadyOrders]);
           const overdue = selected.filter(isOverduePickup);
           const current = selected.filter((order) => !isOverduePickup(order));
           const card = (order: Order) => <KitchenOrderCard key={order.id} order={order} seenIds={seenIds}
@@ -348,7 +353,7 @@ function KitchenOrderCard({
         <div className="order-meta-line">
           <CustomerBadge order={order} />
           <i aria-hidden="true">·</i>
-          <span>{pickup ? (order.pickup_location_code === "podbara" ? "САМОВЫВОЗ ПОДБАРА" : "САМОВЫВОЗ ТЕЛЕП") : "Доставка"}</span>
+          <span>{pickup ? (order.pickup_location_code === "podbara" ? "САМОВЫВОЗ ПОДБАРА" : "САМОВЫВОЗ ТЕЛЕП") : order.menu_location_code === "telep" ? "Доставка · Телеп" : "Доставка"}</span>
           <i aria-hidden="true">·</i>
           <span>{compactPaymentText(order)} · {money(order.total_minor)}</span>
         </div>

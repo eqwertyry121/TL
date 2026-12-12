@@ -112,7 +112,7 @@ export interface Api {
   bootstrap(locale: Locale): Promise<ClientBootstrapData>;
   authenticate(locale: Locale): Promise<Session>;
   runtime(signal?: AbortSignal): Promise<Runtime>;
-  menu(locale: Locale): Promise<{ categories: Category[] }>;
+  menu(locale: Locale): Promise<{ categories: Category[]; menu_revision?: number }>;
   calculate(token: string, items: Array<{ item_id: string; quantity: number }>, fulfillmentType: FulfillmentType, timing?: { delivery_time_mode?: DeliveryTimeMode; delivery_requested_at?: string }): Promise<Calculation>;
   deliverySlots(token: string): Promise<DeliverySlots>;
   pickupSlots(token: string): Promise<PickupSlots>;

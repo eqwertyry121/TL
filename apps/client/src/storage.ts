@@ -81,7 +81,7 @@ function locationStorageKey(key: string, location: MenuLocationCode): string {
   return location === "telep" ? key : `${key}.${location}`;
 }
 
-export function loadCart(location: MenuLocationCode = "telep"): CartState {
+export function loadCart(location: MenuLocationCode = "podbara"): CartState {
   try {
     const parsed = JSON.parse(localStorage.getItem(locationStorageKey(CART_KEY, location)) || "");
     if (parsed?.version === 1 && parsed.lines && typeof parsed.lines === "object") {
@@ -93,7 +93,7 @@ export function loadCart(location: MenuLocationCode = "telep"): CartState {
   return { version: 1, lines: {} };
 }
 
-export function saveCart(cart: CartState, location: MenuLocationCode = "telep"): void {
+export function saveCart(cart: CartState, location: MenuLocationCode = "podbara"): void {
   try {
     localStorage.setItem(locationStorageKey(CART_KEY, location), JSON.stringify(cart));
   } catch {
@@ -101,7 +101,7 @@ export function saveCart(cart: CartState, location: MenuLocationCode = "telep"):
   }
 }
 
-export function clearCart(location: MenuLocationCode = "telep"): void {
+export function clearCart(location: MenuLocationCode = "podbara"): void {
   removeLocalStorageItem(locationStorageKey(CART_KEY, location));
 }
 
@@ -229,7 +229,7 @@ export function saveLocale(locale: Locale): void {
   }
 }
 
-export function loadCachedPublicData(locale: Locale, location: MenuLocationCode = "telep"): CachedPublicData | null {
+export function loadCachedPublicData(locale: Locale, location: MenuLocationCode = "podbara"): CachedPublicData | null {
   const key = locationStorageKey(publicDataKey(locale), location);
   try {
     removeLocalStorageItem(LEGACY_PUBLIC_DATA_KEY);
@@ -251,7 +251,7 @@ export function loadCachedPublicData(locale: Locale, location: MenuLocationCode 
   return null;
 }
 
-export function saveCachedPublicData(locale: Locale, menuRevision: number, categories: Category[], location: MenuLocationCode = "telep"): void {
+export function saveCachedPublicData(locale: Locale, menuRevision: number, categories: Category[], location: MenuLocationCode = "podbara"): void {
   try {
     removeLocalStorageItem(LEGACY_PUBLIC_DATA_KEY);
     localStorage.setItem(locationStorageKey(publicDataKey(locale), location), JSON.stringify({
@@ -270,7 +270,7 @@ function publicDataKey(locale: Locale): string {
   return `${PUBLIC_DATA_KEY_PREFIX}${locale}`;
 }
 
-export function pendingIdempotencyKey(location: MenuLocationCode = "telep"): string {
+export function pendingIdempotencyKey(location: MenuLocationCode = "podbara"): string {
   clearLegacySensitiveLocalStorage();
   const storageKey = locationStorageKey(IDEMPOTENCY_KEY, location);
   try {
@@ -285,7 +285,7 @@ export function pendingIdempotencyKey(location: MenuLocationCode = "telep"): str
   }
 }
 
-export function resetPendingIdempotencyKey(location: MenuLocationCode = "telep"): void {
+export function resetPendingIdempotencyKey(location: MenuLocationCode = "podbara"): void {
   removeSessionStorageItem(locationStorageKey(IDEMPOTENCY_KEY, location));
 }
 
@@ -327,4 +327,27 @@ function isRecent(value: string | undefined, ttlMs: number): boolean {
   if (!value) return false;
   const savedAt = new Date(value).getTime();
   return Number.isFinite(savedAt) && Date.now() - savedAt <= ttlMs;
+}
+
+export function repeatCart(items: import("@tk-delivery/api-client/generated").OrderItem[], categories: import("@tk-delivery/api-client/generated").Category[]) {
+  const menu = new Map(categories.flatMap(group => group.items.map(item => [item.id, item] as const)));
+  const cart: CartState = { version: 1, lines: {} };
+  let changed = false;
+  for (const line of items) {
+    const id = line.menu_item_id;
+    const item = menu.get(id);
+    const quantity = (cart.lines[id]?.quantity || 0) + line.quantity;
+    cart.lines[id] = {
+      itemId: id, title: item?.title || line.snapshot_title, quantity,
+      unitPriceMinor: item?.price_minor ?? line.unit_price_minor,
+      menuVersion: item?.version || 0, updatedAt: new Date().toISOString(),
+    };
+    changed ||= !item || item.price_minor !== line.unit_price_minor;
+  }
+  for (const line of Object.values(cart.lines)) {
+    const quantity = Math.min(99, Math.max(line.quantity, menu.get(line.itemId)?.min_quantity || 1));
+    changed ||= quantity !== line.quantity;
+    line.quantity = quantity;
+  }
+  return { cart, changed };
 }

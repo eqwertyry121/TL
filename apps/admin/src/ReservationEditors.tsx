@@ -80,14 +80,10 @@ export function ReservationEditor({ reservation, date, locations, api, onAction,
       <div className="form-grid">
         {(!reservation || reservation.manual) ? <label><span>Имя гостя</span><input required maxLength={80} value={input.guest_name} onChange={(event) => patch({ guest_name: event.target.value })} /></label> :
           <label><span>Гость</span><input readOnly value={reservation.client_first_name || (reservation.client_username ? `@${reservation.client_username}` : "Гость Telegram")} /></label>}
-        <label><span>Точка</span><select value={input.location_code} onChange={(event) => {
-          const next = locations.find((location) => location.code === event.target.value);
-          patch({ location_code: event.target.value, ...(!reservation && next ? { duration_minutes: next.duration_minutes } : {}) });
-        }}>{locations.map((location) => <option key={location.code} value={location.code}>{reservationLocationName(location.code, "ru", location.name)} · {location.address}</option>)}</select></label>
         <label><span>Дата</span><input type="date" required value={input.date} onChange={(event) => patch({ date: event.target.value })} /></label>
         <label><span>Начало</span><input type="time" step={900} required value={reservationTime(input.start_minute)} onChange={(event) => { if (event.target.value) patch({ start_minute: parseTime(event.target.value) }); }} /></label>
         <label><span>Длительность</span><DurationSelect value={input.duration_minutes} onChange={(value) => patch({ duration_minutes: value })} /></label>
-        <label><span>Количество гостей</span><input type="number" required min={1} max={100} value={input.guests} onChange={(event) => patch({ guests: Number(event.target.value) })} /></label>
+        <label><span>Количество гостей</span><input type="number" required min={1} max={locations[0]?.max_guests ?? 21} value={input.guests} onChange={(event) => patch({ guests: Number(event.target.value) })} /></label>
       </div>
       <p className="muted">Ручную бронь можно добавить и когда онлайн-приём точки закрыт. Свободные места проверяются автоматически.</p>
       {reservation && !reservation.manual && <p className="muted">При переносе гостю в Telegram придёт уведомление.</p>}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"net/url"
 	"time"
 	_ "time/tzdata"
 
@@ -15,7 +16,7 @@ func belgradeDate(now time.Time) string {
 
 func locationManuallyClosed(ctx context.Context, q staffQueryer, location string) (bool, error) {
 	var closed bool
-	err := q.QueryRow(ctx, `SELECT manually_closed FROM reservation_locations WHERE code=$1`, location).Scan(&closed)
+	err := q.QueryRow(ctx, `SELECT manually_closed OR retired FROM reservation_locations WHERE code=$1`, location).Scan(&closed)
 	return closed, err
 }
 
@@ -35,7 +36,7 @@ func (s *Store) SetLocationDayOff(ctx context.Context, sess core.Session, locati
 	date := belgradeDate(now)
 	var before bool
 	if err := tx.QueryRow(ctx, `SELECT manually_closed
-		FROM reservation_locations WHERE code=$1 FOR UPDATE`, location).Scan(&before); err != nil {
+		FROM reservation_locations WHERE code=$1 AND NOT retired FOR UPDATE`, location).Scan(&before); err != nil {
 		return err
 	}
 	if before == closed {
@@ -60,6 +61,13 @@ func (s *Store) SettingsForLocationWithClosure(ctx context.Context, location str
 	if err != nil {
 		return settings, err
 	}
-	settings.LocationDayOff, err = s.LocationManuallyClosed(ctx, location)
+	var pickupOpen bool
+	err = s.pool.QueryRow(ctx, `SELECT manually_closed OR retired, pickup_open, address FROM reservation_locations WHERE code=$1`, location).Scan(&settings.LocationDayOff, &pickupOpen, &settings.PickupAddress)
+	settings.PickupEnabled = settings.PickupEnabled && pickupOpen
+	settings.PickupMapURL = mapURL(settings.PickupAddress)
 	return settings, err
+}
+
+func mapURL(address string) string {
+	return "https://www.google.com/maps/search/?api=1&query=" + url.QueryEscape(address+", Novi Sad")
 }

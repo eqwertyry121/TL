@@ -591,8 +591,8 @@ func TestCachedMenuPayloadCoalescesConcurrentMisses(t *testing.T) {
 		if locale != "ru" {
 			return 0, nil, fmt.Errorf("locale = %q, want ru", locale)
 		}
-		if location == "podbara" {
-			return 11, []core.Category{}, nil
+		if location != core.CurrentLocation {
+			return 0, nil, fmt.Errorf("unexpected default location: %s", location)
 		}
 		if calls.Add(1) == 1 {
 			close(started)
@@ -612,13 +612,12 @@ func TestCachedMenuPayloadCoalescesConcurrentMisses(t *testing.T) {
 		return nil
 	}, started, release, &calls)
 
-	telep, err := server.cachedMenuPayload(context.Background(), "ru", "telep")
-	if err != nil {
-		t.Fatalf("cached menu payload after coalesced miss: %v", err)
+	if _, err := server.cachedMenuPayload(context.Background(), "ru", "telep"); err != core.ErrRestaurantClosed {
+		t.Fatalf("retired location: %v", err)
 	}
 	podbara, err := server.cachedMenuPayload(context.Background(), "ru", "podbara")
-	if err != nil || len(podbara.categories) != 0 || podbara.etag == telep.etag {
-		t.Fatalf("Podbara cache must be independent: %+v, %v", podbara, err)
+	if err != nil || len(podbara.categories) != 1 {
+		t.Fatalf("Podbara cache: %+v %v", podbara, err)
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("menu loader calls after warm cache = %d, want 1", got)

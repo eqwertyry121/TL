@@ -8,12 +8,11 @@ const demoOrdersKey = "tk-client-demo-orders-v1";
 const demoCalculationsKey = "tk-client-demo-calculations-v1";
 const demoMenuKey = "tk-admin-demo-menu-v6";
 const demoSettingsKey = "tk-admin-demo-settings-v1";
-const demoCryptoTestMigrationKey = "tk-demo-crypto-test-enabled-v1";
 const demoReservationKey = "tk-client-demo-reservation-v1";
 const getCache = new Map<string, { etag: string; payload: unknown }>();
 const getCacheLimit = 64;
 
-export function createApi(location: MenuLocationCode = "telep"): Api {
+export function createApi(location: MenuLocationCode = "podbara"): Api {
   const appEnv = import.meta.env.VITE_APP_ENV || (import.meta.env.PROD ? "production" : "development");
   const demoMode = import.meta.env.VITE_DEMO_MODE === "true" && appEnv !== "production";
   const baseURL = import.meta.env.VITE_API_BASE_URL || "";
@@ -125,7 +124,7 @@ function demoApi(location: MenuLocationCode): Api {
       return { categories: loadDemoCategories(location) };
     },
     async calculate(_token, items, fulfillmentType, timing = {}) {
-      if (fulfillmentType === "delivery" && (location !== "telep" || !loadDemoSettings().delivery_enabled)) {
+      if (fulfillmentType === "delivery" && (location !== "podbara" || !loadDemoSettings().delivery_enabled)) {
         throw apiError("DELIVERY_UNAVAILABLE");
       }
       const categories = loadDemoCategories(location);
@@ -265,16 +264,16 @@ function demoApi(location: MenuLocationCode): Api {
       if (input.fulfillment_type !== "pickup" && !input.address.trim()) {
         throw apiError("INVALID_INPUT");
       }
-      if (input.payment_method === "cash" && !input.cash_location_challenge_id) {
+      if (input.payment_method === "cash" && loadDemoSettings().cash_location_required && !input.cash_location_challenge_id) {
         throw apiError("CASH_LOCATION_REQUIRED");
       }
       const orders = loadDemoOrders();
       const existing = orders.find((order) => (order as DemoOrder).__key === idempotencyKey);
       if (existing) return stripDemo(existing);
-      if (input.fulfillment_type === "delivery" && (location !== "telep" || !runtime.delivery_enabled)) {
+      if (input.fulfillment_type === "delivery" && (location !== "podbara" || !runtime.delivery_enabled)) {
         throw apiError("DELIVERY_UNAVAILABLE");
       }
-      if (input.fulfillment_type === "pickup" && demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "telep"))?.pickup_open === false) throw apiError("PICKUP_UNAVAILABLE");
+      if (input.fulfillment_type === "pickup" && demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "podbara"))?.pickup_open === false) throw apiError("PICKUP_UNAVAILABLE");
       const decoded = loadDemoCalculation(input.calculation_token);
       const decodedFulfillmentType = decoded.fulfillment_type || "delivery";
       if (decodedFulfillmentType !== input.fulfillment_type) {
@@ -302,8 +301,9 @@ function demoApi(location: MenuLocationCode): Api {
         version: 1,
         created_at: new Date().toISOString(),
         pickup_at: input.fulfillment_type === "pickup" ? input.pickup_at : undefined,
-        pickup_location_code: input.fulfillment_type === "pickup" ? input.pickup_location_code || "telep" : undefined,
-        pickup_address: input.fulfillment_type === "pickup" ? demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "telep"))?.address : undefined,
+        pickup_location_code: input.fulfillment_type === "pickup" ? input.pickup_location_code || "podbara" : undefined,
+        dispatch_address: input.fulfillment_type === "delivery" ? "Temerinska 44" : undefined,
+        pickup_address: input.fulfillment_type === "pickup" ? demoReservationLocations().find((location) => location.code === (input.pickup_location_code || "podbara"))?.address : undefined,
         can_add_items: true,
         add_items_until: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
         items: decoded.items.map((item) => ({
@@ -545,10 +545,11 @@ function menuLookup(categories: Category[]) {
   return new Map(categories.flatMap((category) => category.items.map((item) => [item.id, item])));
 }
 
-function loadDemoRuntime(location: MenuLocationCode = "telep"): Runtime {
+function loadDemoRuntime(location: MenuLocationCode = "podbara"): Runtime {
   const settings = loadDemoSettings();
   if (location === "podbara") settings.schedule = loadDemoPodbaraSchedule();
-  const accepting = demoAcceptingState(settings);
+  const closed = localStorage.getItem("tk-admin-closed-" + location) === "true";
+  const accepting = closed ? {ok:false,reason:"location_day_off",nextOpening:""} : demoAcceptingState(settings);
   const schedule = settings.schedule?.length === 7 ? settings.schedule : defaultSchedule();
   const today = schedule.find((day) => day.day_of_week === zonedNowParts(settings.timezone).dayOfWeek);
   return {
@@ -561,7 +562,7 @@ function loadDemoRuntime(location: MenuLocationCode = "telep"): Runtime {
     day_off_banner: settings.day_off_banner,
     flat_delivery_fee_minor: 0,
     delivery_minimum_order_minor: settings.delivery_minimum_order_minor,
-    delivery_enabled: location === "telep" && settings.delivery_enabled,
+    delivery_enabled: location === "podbara" && settings.delivery_enabled,
     support_text: "@Tako_Lako_N",
     enabled_payments: [
       ...(settings.cash_enabled ? ["cash" as const] : []),
@@ -569,7 +570,7 @@ function loadDemoRuntime(location: MenuLocationCode = "telep"): Runtime {
     ],
     cash_location_required: settings.cash_location_required,
     cash_location_radius_meters: settings.cash_location_radius_meters,
-    pickup_enabled: settings.pickup_enabled,
+    pickup_enabled: settings.pickup_enabled && demoReservationLocations().some(point=>point.code===location && point.pickup_open),
     pickup_address: settings.pickup_address,
     pickup_map_url: settings.pickup_map_url,
     pickup_min_lead_minutes: settings.pickup_min_lead_minutes,
@@ -587,16 +588,16 @@ function loadDemoSettings(): Settings {
   const normalized: Settings = {
     ...settings,
     delivery_minimum_order_minor: settings.delivery_minimum_order_minor ?? 2000,
-    delivery_enabled: settings.delivery_enabled ?? true,
-    cash_location_required: settings.cash_location_required ?? true,
+    delivery_enabled: settings.delivery_enabled ?? false,
+    cash_location_required: settings.cash_location_required ?? false,
     restaurant_latitude: settings.restaurant_latitude ?? 45.24197,
     restaurant_longitude: settings.restaurant_longitude ?? 19.808807,
     cash_location_radius_meters: settings.cash_location_radius_meters || 12000,
     cash_location_ttl_seconds: settings.cash_location_ttl_seconds || 180,
     cash_location_max_accuracy_meters: settings.cash_location_max_accuracy_meters || 200,
     pickup_enabled: settings.pickup_enabled ?? true,
-    pickup_address: settings.pickup_address || "Tako Lako, Novi Sad",
-    pickup_map_url: settings.pickup_map_url || "https://maps.google.com/?q=45.241970,19.808807",
+    pickup_address: settings.pickup_address || "Temerinska 44",
+    pickup_map_url: settings.pickup_map_url || "https://maps.google.com/?q=Temerinska+44%2C+Novi+Sad",
     pickup_instructions_ru: settings.pickup_instructions_ru || "Приходите к выбранному времени и назовите номер заказа.",
     pickup_instructions_sr: settings.pickup_instructions_sr || "Dođite u izabrano vreme i recite broj porudžbine.",
     pickup_instructions_en: settings.pickup_instructions_en || "Come at the selected time and tell us your order number.",
@@ -610,12 +611,6 @@ function loadDemoSettings(): Settings {
     delivery_max_orders_per_slot: settings.delivery_max_orders_per_slot || 1,
     delivery_last_target_time: settings.delivery_last_target_time || "21:00",
   };
-  if (!localStorage.getItem(demoCryptoTestMigrationKey)) {
-    const next = { ...normalized, crypto_enabled: true };
-    localStorage.setItem(demoSettingsKey, JSON.stringify(next));
-    localStorage.setItem(demoCryptoTestMigrationKey, "1");
-    return next;
-  }
   if (
     normalized.delivery_minimum_order_minor !== settings.delivery_minimum_order_minor ||
     normalized.delivery_enabled !== settings.delivery_enabled ||
@@ -692,7 +687,7 @@ function seedDemoSettings(): Settings {
     day_off_banner: "ВЫХОДНОЙ",
     flat_delivery_fee_minor: 0,
     delivery_minimum_order_minor: 2000,
-    delivery_enabled: true,
+    delivery_enabled: false,
     support_text: "@Tako_Lako_N",
     support_phone: "",
     terms_url: "",
@@ -700,16 +695,16 @@ function seedDemoSettings(): Settings {
     max_comment_length: 300,
     cash_enabled: true,
     card_enabled: false,
-    crypto_enabled: true,
-    cash_location_required: true,
+    crypto_enabled: false,
+    cash_location_required: false,
     restaurant_latitude: 45.24197,
     restaurant_longitude: 19.808807,
     cash_location_radius_meters: 12000,
     cash_location_ttl_seconds: 180,
     cash_location_max_accuracy_meters: 200,
     pickup_enabled: true,
-    pickup_address: "Tako Lako, Novi Sad",
-    pickup_map_url: "https://maps.google.com/?q=45.241970,19.808807",
+    pickup_address: "Temerinska 44",
+    pickup_map_url: "https://maps.google.com/?q=Temerinska+44%2C+Novi+Sad",
     pickup_instructions_ru: "Приходите к выбранному времени и назовите номер заказа.",
     pickup_instructions_sr: "Dođite u izabrano vreme i recite broj porudžbine.",
     pickup_instructions_en: "Come at the selected time and tell us your order number.",
@@ -770,10 +765,10 @@ function timeToSeconds(value: string): number {
 
 function loadDemoCategories(location: MenuLocationCode): Category[] {
   const menu = loadJSON<{ categories: AdminCategory[]; items: AdminMenuItem[] } | null>(demoMenuKey, null);
-  if (!menu) return location === "telep" ? demoCategories : [];
+  if (!menu) return location === "podbara" ? demoCategories : [];
   const items = menu.items.map(normalizeDemoMenuItem);
   return menu.categories
-    .filter((category) => category.visible && !category.archived && (category.location_code || "telep") === location)
+    .filter((category) => category.visible && !category.archived && (category.location_code || "podbara") === location)
     .sort((a, b) => a.sort_order - b.sort_order)
     .map((category) => ({
       id: category.id,

@@ -57,8 +57,8 @@ paths:
           in: query
           schema:
             type: string
-            enum: [telep, podbara]
-            default: telep
+            enum: [podbara]
+            default: podbara
       responses:
         "200":
           description: Visible non-archived menu of the selected location with prices and photo variants. The weak ETag includes the location and menu revision.
@@ -99,8 +99,8 @@ paths:
           in: query
           schema:
             type: string
-            enum: [telep, podbara]
-            default: telep
+            enum: [podbara]
+            default: podbara
       responses:
         "200":
           description: Runtime and visible menu for fast public startup, with runtime_revision, menu_revision and weak ETag.
@@ -128,8 +128,8 @@ paths:
                   type: string
                 location_code:
                   type: string
-                  enum: [telep, podbara]
-                  default: telep
+                  enum: [podbara]
+                  default: podbara
       responses:
         "200":
           description: Runtime, visible menu, runtime_revision, menu_revision and optional client session, verified contact and at most one active/latest order summary from Telegram initData. Full history is loaded by /orders. Response is not cacheable.
@@ -282,7 +282,7 @@ paths:
             maximum: 100
         - name: location
           in: query
-          description: Location code; omitted means telep for older clients.
+          description: Location code; defaults to podbara. Telep is retired.
           schema:
             type: string
       responses:
@@ -313,7 +313,7 @@ paths:
               properties:
                 location_code:
                   type: string
-                  description: Location code; omitted means telep for older clients.
+                  description: Location code; defaults to podbara. Telep is retired.
                 date:
                   type: string
                   format: date
@@ -352,8 +352,8 @@ paths:
               properties:
                 menu_location_code:
                   type: string
-                  enum: [telep, podbara]
-                  default: telep
+                  enum: [podbara]
+                  default: podbara
                 fulfillment_type:
                   type: string
                   enum: [delivery, pickup]
@@ -415,12 +415,12 @@ paths:
                   description: Required for pickup and forbidden for delivery. Must be one of the currently available slots.
                 pickup_location_code:
                   type: string
-                  enum: [telep, podbara]
-                  description: For pickup, the location must match menu_location_code. Forbidden for delivery.
+                  enum: [podbara]
+                  description: Only podbara is active. For pickup, the location must match menu_location_code. Forbidden for delivery.
                 menu_location_code:
                   type: string
-                  enum: [telep, podbara]
-                  default: telep
+                  enum: [podbara]
+                  default: podbara
                   description: Must match the location used for the calculation token.
                 delivery_time_mode:
                   type: string
@@ -738,7 +738,7 @@ paths:
               properties:
                 location:
                   type: string
-                  enum: [telep, podbara]
+                  enum: [podbara]
                 closed:
                   type: boolean
       responses:
@@ -1085,7 +1085,7 @@ components:
       properties:
         location:
           type: string
-          enum: [telep, podbara]
+          enum: [podbara]
         enabled:
           type: boolean
         fee_minor:
@@ -1408,7 +1408,7 @@ components:
       properties:
         code:
           type: string
-          enum: [telep, podbara]
+          enum: [podbara]
         name:
           type: string
         address:
@@ -1593,11 +1593,11 @@ components:
     menuLocation:
       name: location
       in: query
-      description: Restaurant location. Older clients that omit this parameter use Telep.
+      description: Restaurant location. Only Podbara accepts new requests. Historical orders may reference Telep.
       schema:
         type: string
-        enum: [telep, podbara]
-        default: telep
+        enum: [podbara]
+        default: podbara
     id:
       name: id
       in: path

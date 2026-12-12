@@ -377,19 +377,14 @@ func (s *Server) runtime(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) runtimePayload(ctx context.Context) (core.Runtime, int, error) {
-	return s.runtimePayloadForLocation(ctx, "telep")
+	return s.runtimePayloadForLocation(ctx, core.CurrentLocation)
 }
 
 func (s *Server) locationRuntime(ctx context.Context, code string) (runtimeCacheEntry, error) {
-	location, err := core.MenuLocation(code)
-	if err != nil {
+	if _, err := core.LiveLocation(code); err != nil {
 		return runtimeCacheEntry{}, err
 	}
-	if location == "telep" {
-		return s.cachedRuntimePayload(ctx)
-	}
-	runtime, revision, err := s.runtimePayloadForLocation(ctx, location)
-	return runtimeCacheEntry{runtime: runtime, revision: revision, etag: runtimeETag(revision, runtime, s.cfg.Timezone)}, err
+	return s.cachedRuntimePayload(ctx)
 }
 
 func (s *Server) runtimePayloadForLocation(ctx context.Context, location string) (core.Runtime, int, error) {
@@ -411,9 +406,7 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 	settings.DeliveryMinimumOrderMinor = deliverySettings.DeliveryMinimumOrderMinor
 	settings.DeliveryMinLeadMinutes = deliverySettings.DeliveryMinLeadMinutes
 	settings.DeliveryLastTargetTime = deliverySettings.DeliveryLastTargetTime
-	if location == "podbara" {
-		settings.PickupLastTime = scheduleDay.CloseTime
-	}
+	settings.PickupLastTime = scheduleDay.CloseTime
 	payments := []string{}
 	if settings.CashEnabled {
 		payments = append(payments, "cash")
@@ -872,7 +865,7 @@ func (s *Server) cachedRuntimePayload(ctx context.Context) (runtimeCacheEntry, e
 }
 
 func (s *Server) cachedMenuPayload(ctx context.Context, locale, code string) (menuCacheEntry, error) {
-	location, err := core.MenuLocation(code)
+	location, err := core.LiveLocation(code)
 	if err != nil {
 		return menuCacheEntry{}, err
 	}
@@ -2029,7 +2022,7 @@ func (s *Server) adminSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, core.ErrForbidden)
 		return
 	}
-	location, err := core.MenuLocation(r.URL.Query().Get("location"))
+	location, err := core.LiveLocation(r.URL.Query().Get("location"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2056,7 +2049,7 @@ func (s *Server) adminLocationDayOff(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	location, err := core.MenuLocation(req.Location)
+	location, err := core.LiveLocation(req.Location)
 	if err != nil || req.Location == "" || req.Closed == nil {
 		writeError(w, core.ErrInvalidInput)
 		return
@@ -2078,7 +2071,7 @@ func (s *Server) adminLocationDeliveryEnabled(w http.ResponseWriter, r *http.Req
 		writeError(w, err)
 		return
 	}
-	location, err := core.MenuLocation(req.Location)
+	location, err := core.LiveLocation(req.Location)
 	if err != nil || req.Location == "" || req.Enabled == nil {
 		writeError(w, core.ErrInvalidInput)
 		return
@@ -2099,7 +2092,12 @@ func (s *Server) adminUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	days, err := s.store.UpdateScheduleForLocation(r.Context(), mustSession(r), req.Schedule, r.URL.Query().Get("location"))
+	location, err := core.LiveLocation(r.URL.Query().Get("location"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	days, err := s.store.UpdateScheduleForLocation(r.Context(), mustSession(r), req.Schedule, location)
 	if err != nil {
 		writeError(w, err)
 		return

@@ -377,6 +377,7 @@ async function requestCheckoutCalculation(token) {
     },
     body: JSON.stringify({
       items: [{ item_id: checkoutItemID, quantity: checkoutQuantity }],
+      fulfillment_type: "pickup", menu_location_code: "podbara",
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });

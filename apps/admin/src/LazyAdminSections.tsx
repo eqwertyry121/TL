@@ -152,15 +152,11 @@ export function SettingsSection({ settings, demoMode, onSave }: { settings: Sett
           <h2>Самовывоз</h2>
           <p>Клиент выбирает свободное время. Кухня видит заказ заранее и готовит его к выбранному часу.</p>
         </div>
-        <label className="check"><input type="checkbox" checked={form.pickup_enabled} onChange={(event) => setForm({ ...form, pickup_enabled: event.target.checked })} /> Принимать заказы на самовывоз</label>
         <div className="form-grid three">
           <NumberInput label="Готовить за, мин" value={form.pickup_min_lead_minutes} onChange={(pickup_min_lead_minutes) => setForm({ ...form, pickup_min_lead_minutes })} />
           <NumberInput label="Шаг времени, мин" value={form.pickup_slot_minutes} onChange={(pickup_slot_minutes) => setForm({ ...form, pickup_slot_minutes })} />
           <NumberInput label="Заказов на время" value={form.pickup_max_orders_per_slot} onChange={(pickup_max_orders_per_slot) => setForm({ ...form, pickup_max_orders_per_slot })} />
         </div>
-        <label><span>Последний самовывоз</span><input type="time" value={form.pickup_last_time} onChange={(event) => setForm({ ...form, pickup_last_time: event.target.value })} /></label>
-        <Text label="Адрес самовывоза" value={form.pickup_address} onChange={(pickup_address) => setForm({ ...form, pickup_address })} />
-        <Text label="Ссылка на карту" value={form.pickup_map_url} onChange={(pickup_map_url) => setForm({ ...form, pickup_map_url })} />
         <details className="pickup-copy-settings">
           <summary>Инструкция для клиента</summary>
           <div className="stack compact-stack">

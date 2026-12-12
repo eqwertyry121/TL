@@ -61,7 +61,7 @@ func (s *Store) ReservationSettings(ctx context.Context, sess core.Session, code
 	if sess.ActiveRole != core.RoleAdmin {
 		return core.ReservationLocationSettings{}, core.ErrForbidden
 	}
-	location, err := scanReservationLocation(s.pool.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code=$1`, code))
+	location, err := scanReservationLocation(s.pool.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationLocationSettings{}, core.ErrInvalidInput
 	}
@@ -115,7 +115,7 @@ func (s *Store) UpdateReservationSettings(ctx context.Context, sess core.Session
 		return core.ReservationLocationSettings{}, err
 	}
 	defer rollback(ctx, tx)
-	before, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code=$1 FOR UPDATE`, code))
+	before, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1 FOR UPDATE`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationLocationSettings{}, core.ErrInvalidInput
 	}
@@ -217,7 +217,10 @@ func (s *Store) SaveReservationTable(ctx context.Context, sess core.Session, id 
 	}
 	defer rollback(ctx, tx)
 	// Telep is the only location with table-based bookings.
-	if _, err := tx.Exec(ctx, `SELECT code FROM reservation_locations WHERE code='telep' FOR UPDATE`); err != nil {
+	var code string
+	if err := tx.QueryRow(ctx, `SELECT code FROM reservation_locations WHERE code='telep' AND NOT retired FOR UPDATE`).Scan(&code); errors.Is(err, pgx.ErrNoRows) {
+		return core.ReservationTable{}, core.ErrRestaurantClosed
+	} else if err != nil {
 		return core.ReservationTable{}, err
 	}
 	var table core.ReservationTable

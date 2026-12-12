@@ -24,3 +24,6 @@ PLAN_v1.md
 !docs/menu_assets_from_telegram/
 !docs/menu_assets_from_telegram/production_media/
 !docs/menu_assets_from_telegram/production_media/*.jpg
+backups/
+.local-postgres-tests/
+test-results/

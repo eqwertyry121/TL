@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { laneSwipe } from "../packages/staff-core/src/lane-swipe.ts";
 
 import { parseNumberDraft } from "../apps/admin/src/number-draft.ts";
 import { settingsInputFromSettings } from "../apps/admin/src/api.ts";
@@ -101,7 +102,7 @@ test("public checkout offers ASAP and keeps legacy scheduled orders readable", a
   const styles = await readFile(new URL("../apps/client/src/styles.css", import.meta.url), "utf8");
 
   assert.match(client, /Заказ сразу передан кухне/);
-  assert.match(client, /deliverySlots\?\.asap\?\.queue_position/);
+  assert.match(client, /deliverySlots\?\.asap && .*deliverySlots\.asap\.queue_position/);
   assert.match(client, /order\.kitchen_queue_position/);
   assert.match(client, /Ваш заказ \$\{projected \? "будет " : ""\}в очереди №\$\{safePosition\}/);
   assert.match(client, /order\.delivery_time_mode === "SCHEDULED"/);
@@ -127,8 +128,8 @@ test("checkout readiness includes required delivery address before enabling subm
 
 test("checkout summary prefers the current server calculation snapshot", async () => {
   const source = await readFile(new URL("../apps/client/src/App.tsx", import.meta.url), "utf8");
-  assert.match(source, /calculation\?\.items\.length/);
-  assert.match(source, /line_total_minor/);
+  assert.match(source, /calculation\?\.total_minor \?\? total/);
+  assert.match(source, /calculation\?\.subtotal_minor \?\? subtotal/);
 });
 
 test("checkout keeps all compact sections in one vertical flow", async () => {
@@ -138,8 +139,10 @@ test("checkout keeps all compact sections in one vertical flow", async () => {
   assert.doesNotMatch(source, /checkoutStep|setCheckoutStep/);
   assert.doesNotMatch(source, /className="checkout-progress"/);
   assert.doesNotMatch(source, /className="checkout-step-summary"/);
-  assert.equal(source.match(/checkout-section[^\"]*checkout-stage/g)?.length, 3);
-  assert.match(styles, /\.checkout-stage-title/);
+  assert.match(source, /inCart \? \([\s\S]+?<Cart lines=[\s\S]+?<Checkout/);
+  assert.match(source, /className="order-comment"/);
+  assert.match(styles, /\.checkout-action-bar/);
+  assert.doesNotMatch(source, /payment-coming-soon|checkout-stage-title/);
   assert.doesNotMatch(styles, /\.checkout-progress/);
   assert.doesNotMatch(styles, /\.checkout-step-summary/);
 });
@@ -150,4 +153,30 @@ test("admin home ready queue matches the combined ready filter", async () => {
   assert.match(source, /const readyOrders = dashboard\.out_for_delivery \+ dashboard\.ready_for_pickup/);
   assert.match(source, /onOpenOrders\("ready"\)[\s\S]*?<span>Готово<\/span><strong>\{readyOrders\}/);
   assert.doesNotMatch(source, /<span>Самовывоз готов<\/span>/);
+});
+
+test("staff swipes ignore taps, vertical scroll, controls and cancelled gestures", () => {
+  const lanes = [];
+  const swipe = laneSwipe(next => lanes.push(next));
+  const start = (control = false) => swipe.onTouchStart({
+    target: { closest: () => control },
+    touches: [{ clientX: 150, clientY: 100 }],
+  });
+  const end = (clientX, clientY = 100) => swipe.onTouchEnd({ changedTouches: [{ clientX, clientY }] });
+  start();
+  end(145);
+  start();
+  end(40, 270);
+  start(true);
+  end(30);
+  start();
+  swipe.onTouchCancel();
+  end(270);
+  assert.deepEqual(lanes, []);
+  start();
+  end(30);
+  end(30);
+  start();
+  end(270);
+  assert.deepEqual(lanes, [true, false]);
 });

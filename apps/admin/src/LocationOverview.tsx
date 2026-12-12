@@ -5,7 +5,6 @@ import type { MenuLocationCode, ScheduleDay } from "@tk-delivery/api-client/gene
 import type { AdminApi } from "./api";
 
 const locations = [
-  { code: "telep", name: "Телеп", address: "Koste Abraševića 49" },
   { code: "podbara", name: "Подбара", address: "Temerinska 44" },
 ] as const;
 
@@ -14,16 +13,18 @@ type Channel = "delivery" | "pickup" | "booking";
 const channels = [["delivery", "Доставка"], ["pickup", "Самовывоз"], ["booking", "Бронь"]] as const;
 type ChannelSettings = Partial<Record<Channel, boolean>>;
 
-export function LocationOverview({ api, withAuth, weekday, globalClosure, onSchedule, confirmClose }: {
+export function LocationOverview({ api, withAuth, weekday, globalClosure, onResume, onSchedule, confirmClose }: {
   api: AdminApi;
   withAuth<T>(action: (token: string) => Promise<T>): Promise<T>;
   weekday: number;
   globalClosure: boolean;
+  onResume(): void;
   onSchedule(location: MenuLocationCode): void;
   confirmClose(name: string): Promise<boolean>;
 }) {
+  const [address, setAddress] = useState<string>();
   const [hours, setHours] = useState<Partial<Record<MenuLocationCode, Hours>>>({});
-  const [services, setServices] = useState<Record<MenuLocationCode, ChannelSettings>>({ telep: {}, podbara: {} });
+  const [services, setServices] = useState<Partial<Record<MenuLocationCode, ChannelSettings>>>({});
   const [busy, setBusy] = useState<MenuLocationCode>();
   const [notice, setNotice] = useState("");
 
@@ -45,12 +46,14 @@ export function LocationOverview({ api, withAuth, weekday, globalClosure, onSche
       const booking = results[0];
       if (booking.status === "fulfilled" && booking.value) {
         for (const point of booking.value.locations) {
-          if (point.code === "telep" || point.code === "podbara") {
+          if (point.code === "podbara") {
+            setAddress(point.address);
             patchServices(point.code, { pickup: point.pickup_open, booking: point.is_open });
           }
         }
       }
       if (results.some((result) => result.status === "rejected")) setNotice("Часть настроек не загрузилась. Повторим автоматически.");
+      else setNotice((old) => old.startsWith("Часть настроек") ? "" : old);
     }, 15000, true);
   }, [api, busy]);
 
@@ -92,17 +95,16 @@ export function LocationOverview({ api, withAuth, weekday, globalClosure, onSche
     }
   }
 
-  return <section className="location-overview" aria-label="Управление точками">
-    <h2>Точки</h2>
-    {globalClosure && <p className="location-warning" role="status">В настройках остановлен приём заказов на обеих точках.</p>}
+  return <section className="location-overview" aria-label="Ресторан">
+    {globalClosure && <p className="location-warning" role="status">Приём заказов остановлен. <button type="button" onClick={onResume}>Возобновить приём</button></p>}
     <div className="location-cards">
-      {locations.map(({ code, name, address }) => {
+      {locations.map(({ code, name, address: defaultAddress }) => {
         const current = hours[code];
         const today = current?.schedule.find((day) => day.day_of_week === weekday);
         const closed = current?.manually_closed === true;
         const off = closed || today?.closed;
         return <article className="location-card" key={code}>
-          <header><h3>{name}</h3><p>{address}</p></header>
+          <header><h3>{name}</h3><p>{address || defaultAddress}</p></header>
           <div className={`location-hours${off ? " is-off" : ""}`}>
             <CalendarClock size={20} aria-hidden="true" />
             <div><span>{closed ? "Режим работы" : "Сегодня"}</span><strong>{closed ? "Закрыта вручную" : off ? "Выходной" : today ? `${today.open_time}–${today.close_time}` : "—"}</strong>
@@ -119,7 +121,7 @@ export function LocationOverview({ api, withAuth, weekday, globalClosure, onSche
           </div>
           <div className="location-channels" aria-label={`Приём · ${name}`}>
             {channels.map(([channel, label]) => {
-              const enabled = services[code][channel];
+              const enabled = services[code]?.[channel];
               return <button type="button" role="switch" aria-label={`${name} · ${label}`} aria-checked={enabled === true}
                 key={channel} className="location-switch" disabled={Boolean(busy) || enabled === undefined}
                 onClick={() => void changeService(code, channel, !enabled)}>

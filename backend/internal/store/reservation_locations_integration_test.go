@@ -19,9 +19,10 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 	now := time.Date(2026, 8, 18, 8, 0, 0, 0, time.UTC)
 	client := clientSession(t, ctx, st, clientTelegramID+1999)
-	booking, err := st.CreateReservation(ctx, client, store.CreateReservationInput{Date: "2026-08-19", StartHour: 18, Guests: 2}, "legacy-booking", now)
+	booking, err := st.CreateReservation(ctx, client, store.CreateReservationInput{LocationCode: "telep", Date: "2026-08-19", StartHour: 18, Guests: 2}, "legacy-booking", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 			DROP CONSTRAINT reservations_guests_check,
 			ADD CONSTRAINT reservations_guests_check CHECK (guests BETWEEN 1 AND 20);
 		DROP TABLE reservation_locations;
-		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql', '068_location_business_schedule.sql', '070_location_day_off.sql', '071_persistent_location_closure.sql');
+		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql', '068_location_business_schedule.sql', '070_location_day_off.sql', '071_persistent_location_closure.sql','072_podbara.sql');
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +60,7 @@ func TestLocationClosurePersistsUntilReopened(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 	admin := bootstrapOwnerSession(t, ctx, st)
 	client := clientSession(t, ctx, st, clientTelegramID+2203)
 	now := time.Date(2026, 8, 18, 10, 0, 0, 0, time.UTC)
@@ -115,6 +117,7 @@ func TestReservationLocationsCapacityAndClose(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 	admin := bootstrapOwnerSession(t, ctx, st)
 	first := clientSession(t, ctx, st, clientTelegramID+2001)
 	second := clientSession(t, ctx, st, clientTelegramID+2002)
@@ -258,5 +261,82 @@ func TestReservationSeatsConcurrentRequestsDoNotOverbook(t *testing.T) {
 	}
 	if successes != 1 || unavailable != 1 {
 		t.Fatalf("concurrent outcomes: successes=%d unavailable=%d", successes, unavailable)
+	}
+}
+
+func TestPodbaraOnlyKeepsRetiredOrdersFulfillable(t *testing.T) {
+	ctx := context.Background()
+	st, pool := newIntegrationStore(t, ctx)
+	defer pool.Close()
+	client := clientSession(t, ctx, st, clientTelegramID+7801)
+	admin := bootstrapOwnerSession(t, ctx, st)
+	now := time.Date(2026, 8, 18, 10, 0, 0, 0, time.UTC)
+	locations, err := st.ReservationLocations(ctx, client)
+	if err != nil || len(locations) != 1 || locations[0].Code != "podbara" || locations[0].Address != "Temerinska 44" || locations[0].SeatCapacity != 21 {
+		t.Fatalf("unexpected operational restaurant: %+v %v", locations, err)
+	}
+	settings, err := st.SettingsForLocationWithClosure(ctx, core.CurrentLocation)
+	if err != nil || settings.PickupAddress != "Temerinska 44" || settings.PickupMapURL != "https://www.google.com/maps/search/?api=1&query=Temerinska+44%2C+Novi+Sad" {
+		t.Fatalf("inconsistent pickup: %s %s %v", settings.PickupAddress, settings.PickupMapURL, err)
+	}
+	if _, err := st.CreateReservation(ctx, client, store.CreateReservationInput{LocationCode: "telep", Date: "2026-08-19", StartHour: 18, Guests: 2}, "retired-client", now); !errors.Is(err, core.ErrInvalidInput) {
+		t.Fatalf("retired reservation: %v", err)
+	}
+	if _, err := st.AdminCreateReservation(ctx, admin, store.AdminReservationInput{LocationCode: "telep", Date: "2026-08-19", StartMinute: 1080, Duration: 120, GuestName: "Test", Guests: 2}, "retired-staff", now); !errors.Is(err, core.ErrInvalidInput) {
+		t.Fatalf("retired manual reservation: %v", err)
+	}
+	if err := st.SetLocationDeliveryEnabled(ctx, admin, "podbara", false); err != nil {
+		t.Fatal(err)
+	}
+	items := []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}
+	if _, err := st.CalculateForMenu(ctx, client, items, core.FulfillmentDelivery, store.DeliveryTimingInput{}, now, ""); !errors.Is(err, core.ErrDeliveryUnavailable) {
+		t.Fatalf("delivery disabled: %v", err)
+	}
+	if _, err := st.CalculateForMenu(ctx, client, items, core.FulfillmentPickup, store.DeliveryTimingInput{}, now, ""); err != nil {
+		t.Fatalf("default menu: %v", err)
+	}
+	// An accepted order and a quote that was still open when Telep closed.
+	seedLegacyLocations(t, ctx, pool)
+	tomorrow := time.Now().UTC().AddDate(0, 0, 1)
+	now = time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 10, 0, 0, 0, time.UTC)
+	if _, err = pool.Exec(ctx, `UPDATE app_settings SET cash_location_required=false,pickup_enabled=true;
+ UPDATE staff SET kitchen_locations=ARRAY['telep'] WHERE role='KITCHEN'`); err != nil {
+		t.Fatal(err)
+	}
+	kitchen := admin
+	kitchen.ActiveRole = core.RoleKitchen
+	slots, err := st.PickupSlotsForLocation(ctx, client, now, "telep")
+	if err != nil || len(slots.Slots) == 0 {
+		t.Fatalf("legacy slots: %v", err)
+	}
+	input := func(c core.Session) store.CreateOrderInput {
+		quote, err := st.CalculateForMenu(ctx, c, items, core.FulfillmentPickup, store.DeliveryTimingInput{}, now, "telep")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.CreateOrderInput{MenuLocationCode: "telep", PickupLocationCode: "telep", CalculationToken: quote.Token, PickupAt: &slots.Slots[0].PickupAt, FulfillmentType: core.FulfillmentPickup, PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}
+	}
+	accepted, err := st.CreateCashOrder(ctx, client, input(client), "retired-accepted", "retired-accepted", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := clientSession(t, ctx, st, clientTelegramID+7802)
+	pending := input(other)
+	if _, err = pool.Exec(ctx, `UPDATE reservation_locations SET retired=true WHERE code='telep'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateCashOrder(ctx, other, pending, "retired-pending", "retired-pending", now); err == nil {
+		t.Fatal("stale quote created a new order")
+	}
+	if _, err := st.CalculateAddition(ctx, client, accepted.ID, items, now); err == nil {
+		t.Fatal("retired order allowed an addition")
+	}
+	ready, err := st.MarkReady(ctx, kitchen, accepted.ID, "legacy-ready", "legacy-ready", accepted.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := st.MarkPickupCollected(ctx, kitchen, ready.ID, "legacy-done", "legacy-done", ready.Version)
+	if err != nil || done.FulfillmentStatus != core.StatusDelivered || done.MenuLocationCode != "telep" || done.TotalMinor != accepted.TotalMinor || done.PickupAddress != accepted.PickupAddress {
+		t.Fatalf("legacy pickup history changed: %v", err)
 	}
 }

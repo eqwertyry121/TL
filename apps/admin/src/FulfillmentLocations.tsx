@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import type { MenuLocationCode, StaffMember } from "@tk-delivery/api-client/generated";
 import type { AdminApi, DeliveryLocationSettings, FulfillmentHealth } from "./api";
 
-const locations = ["telep", "podbara"] as const;
-const names = { telep: "Телеп", podbara: "Подбара" };
+const locations = ["podbara"] as const;
+
 type WithAuth = <T>(action: (token: string) => Promise<T>) => Promise<T>;
 
 export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAuth: WithAuth }) {
@@ -27,7 +27,7 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
       setStaff(employees.staff.filter((member) => member.role === "KITCHEN" && member.active));
       setLoadError("");
     }).catch(() => {
-      if (active) setLoadError("Не удалось загрузить настройки точек.");
+      if (active) setLoadError("Не удалось загрузить настройки.");
     });
     withAuth((token) => api.fulfillmentHealth(token)).then((report) => {
       if (!active) return;
@@ -64,12 +64,12 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
     });
   }
 
-  return <section className="stack" aria-label="Управление точками">
+  return <section className="stack" aria-label="Управление заказами">
     {delivery.map((entry) => {
       const code = entry.location;
       const editing = draft?.location === code;
       return <article className="panel stack" key={code}>
-        <h2>{names[code]}</h2>
+        <h2>Доставка и самовывоз</h2>
         {health.filter((row) => row.location === code).map((row) => <p key={row.fulfillment_type}>
           {row.fulfillment_type === "delivery" ? `Доставка · отменено за 30 дней: ${row.cancelled}` :
             `Самовывоз · просрочено: готовность ${row.waiting_ready}, выдача ${row.waiting_pickup}. Поздние отметки за 30 дней: готово ${row.late_ready}, забрано ${row.late_pickup}. Отменено: ${row.cancelled}.`}
@@ -93,27 +93,20 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
       </article>;
     })}
     {staff.length > 0 && <div className="panel stack">
-      <h2>Доступ к кухням</h2>
+      <h2>Доступ к кухне</h2>
       {staff.map((member) => {
-        const assigned = member.kitchen_locations ?? [...locations];
-        const selection = assigned.length === 2 ? "both" : assigned[0];
-        return <label key={member.id}>{member.display_label}
-          <select value={selection} disabled={busy} onChange={(event) => {
-            const value = event.target.value;
-            const kitchen_locations = value === "podbara" ? ["podbara" as const] :
-              value === "telep" ? ["telep" as const] : [...locations];
+        const assigned = member.kitchen_locations ?? [];
+        return <div className="actions" key={member.id}>{member.display_label}
+          {assigned.includes("podbara") ? <span>Доступ есть</span> : <button type="button" disabled={busy} onClick={() => {
+            const kitchen_locations: MenuLocationCode[] = [...assigned, "podbara"];
             void save(async () => {
               const updated = await withAuth((token) => api.updateStaff(token, member.id, {
                 display_label: member.display_label, role: "KITCHEN", active: true, kitchen_locations,
               }));
               setStaff((current) => current.map((employee) => employee.id === updated.id ? updated : employee));
             });
-          }}>
-            <option value="both">Обе кухни</option>
-            <option value="telep">Телеп</option>
-            <option value="podbara">Подбара</option>
-          </select>
-        </label>;
+          }}>Открыть доступ к Подбаре</button>}
+        </div>;
       })}
     </div>}
     {notice && <p role="status">{notice}</p>}
