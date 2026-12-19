@@ -2757,33 +2757,48 @@ input,textarea {scroll-margin-block:5rem 8rem}
 }
 
 .service-home {
-  max-width: 37rem;
+  max-width: clamp(23rem, 62svh, 37rem);
   margin: 0 auto;
-  padding-bottom: var(--safe-bottom);
+  padding-bottom: env(safe-area-inset-bottom);
   color: var(--accent);
 }
-.service-home .brand {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  padding: max(clamp(.75rem, 10svh - 3rem, 2.5rem), env(safe-area-inset-top)) 4% clamp(.5rem, 6svh - 1.8rem, 1.6rem);
-}
-.service-home h1 {
-  grid-column: 2;
-  font: bold clamp(2rem,10vw,3.6rem)/1 var(--font-display);
-  letter-spacing: -.06em;
-}
-.service-home .language {
-  justify-self: end;
-  padding: 0 .35rem;
+.service-home header {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  aspect-ratio: 1.57;
+  border-radius: 0 0 1.65rem 1.65rem;
+  background: #cc190a;
+  color: #fff4d9;
 }
 .feast {
-  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   width: 100%;
-  height: auto;
-  max-height: clamp(6rem, 50svh - 7.5rem, 26svh);
-  object-fit: contain;
+  height: 100%;
+  object-fit: cover;
+  object-position: left top;
   pointer-events: none;
+}
+.service-home h1 {
+  position: absolute;
+  top: 54%;
+  right: 5%;
+  width: 36%;
+  transform: translateY(-50%);
+  font: bold min(13.5vw, max(3.1rem, 8.37svh), 5rem)/.86 var(--font-display);
+  letter-spacing: -.06em;
+  text-align: center;
+}
+.service-home .language {
+  position: absolute;
+  top: max(.5rem, env(safe-area-inset-top));
+  right: 4%;
+  padding: 0 .4rem;
+  background: transparent;
+  border: 0;
+  color: inherit;
 }
 .language {
   border: 1px solid var(--line);
@@ -2823,6 +2838,12 @@ input,textarea {scroll-margin-block:5rem 8rem}
   padding: .72rem;
   background: var(--surface-soft);
   border-radius: 50%;
+}
+@media (max-height: 36rem) {
+  .destinations a {
+    min-height: max(4.5rem, 33svh - 6.25rem);
+    padding-block: .5rem;
+  }
 }
 .destinations span { display:grid; gap:.42rem }
 .destinations strong {

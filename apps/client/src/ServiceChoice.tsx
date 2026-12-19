@@ -84,8 +84,9 @@ export function ServiceChoice(props: LanguageProps) {
   return (
     <main className="service-home">
       <header>
-        <div className="brand"><h1>Tako Lako</h1><Language {...props}/></div>
-        <img className="feast" aria-hidden="true" alt="" src={chef} width={1160} height={528} fetchPriority="high" />
+        <img className="feast" aria-hidden="true" alt="" src={chef} width={1190} height={850} fetchPriority="high" />
+        <h1>Tako Lako</h1>
+        <Language {...props}/>
       </header>
       <ServiceTabs locale={props.locale} runtime={runtime} />
     </main>
