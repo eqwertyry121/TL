@@ -14,12 +14,12 @@ import { orderStatusText } from "./fixtures";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { CategoryBar, Sheet, useMenuPosition } from "./MenuNavigation";
-import { ServiceChoice, deliveryTerms, services } from "./ServiceChoice";
+import { ServiceChoice, ServiceTabs, Language, deliveryTerms, services } from "./ServiceChoice";
 import type { ActiveLocationCode } from "@tk-delivery/api-client/generated";
 import { currentRestaurant } from "@tk-delivery/api-client/reservation-locations";
 import { termsVersion } from "./legal-version";
 import { money } from "./money";
-import { currentRoute, navigate, replaceRoute, routeFromStartParam, routeToHash } from "./route";
+import { currentRoute, navigate, replaceRoute, routeFromStartParam, routeService, routeToHash } from "./route";
 import { installProductAnalytics } from "./product-analytics";
 import {
   clearCart,
@@ -77,53 +77,58 @@ function isPublicInformationRoute(route: Route): boolean {
 
 const deliveryKitchen = {code: "delivery", name: "Delivery", address: ""} as const;
 
-function initialService(): ActiveLocationCode | null {
-  const entry = initialClientRoute();
-  if (entry.name === "menu") return null;
-  if (entry.name !== "booking") {
-    try { if (sessionStorage.getItem("tk-service") === "delivery") return "delivery"; } catch {}
-  }
-  return "podbara";
-}
-
 export function App() {
-  const [service, setService] = useState(initialService);
-  function select(code: ActiveLocationCode | null) {
-    try { if (code) sessionStorage.setItem("tk-service",code); } catch {}
-    setService(code);
-    window.scrollTo(0,0);
-  }
   const [entryRoute, setEntryRoute] = useState<Route>(initialClientRoute);
+  const [service, setService] = useState<ActiveLocationCode | null>(() => {
+    const target = routeService(entryRoute, window.location.hash);
+    if (target !== undefined) return target;
+    try { if (sessionStorage.getItem("tk-service") === "delivery") return "delivery"; } catch {}
+    return "podbara";
+  });
   const [publicLocale, setPublicLocale] = useState(() => loadLocale(initialLocale()));
   const portal = isPortalPath() && !rawInitData();
+
   useEffect(() => {
-    const onHash = () => setEntryRoute(currentRoute());
+    if (service) {
+      try { sessionStorage.setItem("tk-service", service); } catch {}
+    } else setPublicLocale(loadLocale(initialLocale()));
+  }, [service]);
+
+  useEffect(() => {
+    const onHash = () => {
+      const route = currentRoute();
+      const target = routeService(route, window.location.hash);
+      if (target !== undefined) setService(target);
+      else if (history.state?.service) setService(history.state.service);
+      history.replaceState({ ...history.state, inApp: true, service: target || history.state?.service || service }, "");
+      setEntryRoute(route);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [service]);
 
   if (portal && !isPublicInformationRoute(entryRoute)) {
     return <PortalLanding locale={loadLocale(initialLocale())} />;
   }
   if (isPublicInformationRoute(entryRoute) && !rawInitData()) {
-    return <Shell locale={publicLocale} route={entryRoute} onLocale={(locale) => { saveLocale(locale); setPublicLocale(locale); }} cartQuantity={0} header={clientCopy(publicLocale).brand}>
+    return <Shell locale={publicLocale} route={entryRoute} onLocale={(locale) => { saveLocale(locale); setPublicLocale(locale); }} cartQuantity={0}>
       <PublicInformation route={entryRoute} locale={publicLocale} support="@Tako_Lako_N" />
     </Shell>;
   }
   if (!service && entryRoute.name === "menu") {
-    return <ServiceChoice locale={publicLocale} onLocale={next => {saveLocale(next); setPublicLocale(next)}} choose={select} />;
+    return <ServiceChoice locale={publicLocale} onLocale={next => {saveLocale(next); setPublicLocale(next)}} />;
   }
-  const code = entryRoute.name === "booking" ? "podbara" : service ?? "podbara";
-  return <ClientMiniApp key={code} location={code === "delivery" ? deliveryKitchen : currentRestaurant}
-    onSwitch={select} onChoose={() => {
+  const code = service || "podbara";
+  return <ClientMiniApp key={code} route={entryRoute} location={code === "delivery" ? deliveryKitchen : currentRestaurant}
+    onSwitch={setService} onChoose={() => {
       history.replaceState(null, "", "#/");
       setEntryRoute({name:"menu"});
-      setPublicLocale(loadLocale(initialLocale()));
-      select(null);
+      setService(null);
     }} />;
 }
 
-function ClientMiniApp({location,onChoose,onSwitch}: {
+function ClientMiniApp({location, route, onChoose, onSwitch}: {
+  route: Route;
   location: typeof currentRestaurant | typeof deliveryKitchen;
   onChoose: () => void;
   onSwitch: (code: ActiveLocationCode) => void;
@@ -131,7 +136,6 @@ function ClientMiniApp({location,onChoose,onSwitch}: {
   const delivery = location.code === "delivery";
   const fulfillmentType: FulfillmentType = delivery ? "delivery" : "pickup";
   const api = useMemo(() => createApi(location.code), [location.code]);
-  const [route, setRoute] = useState<Route>(initialClientRoute);
   const [locale, setLocale] = useState<Locale>(() => loadLocale(initialLocale()));
   const [dayOffMenuVisible, setDayOffMenuVisible] = useState(false);
   const [cart, setCart] = useState<CartState>(() => loadCart(location.code));
@@ -300,15 +304,6 @@ function ClientMiniApp({location,onChoose,onSwitch}: {
     }, 10000);
   }, [publicInformationRoute]);
 
-  useEffect(() => {
-    const onHash = () => {
-      window.history.replaceState({ ...window.history.state, inApp: true }, "");
-      setRoute(currentRoute());
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
   const menuVisible = route.name === "menu" || route.name === "dish";
   const inCart = route.name === "cart" || route.name === "checkout";
   useMenuPosition(menuVisible);
@@ -316,7 +311,8 @@ function ClientMiniApp({location,onChoose,onSwitch}: {
     const sheet = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (sheet) { sheet.close(); return; }
     if (confirmDialog) { closeConfirm(false); return; }
-    if (route.name === "menu") { if(!document.querySelector(".client-popover-layer")) onChoose(); return; }
+    if (document.querySelector(".client-popover-layer")) return;
+    if (route.name === "menu" || route.name === "booking") return onChoose();
     backToApp();
   }), [route, confirmDialog,onChoose]);
 
@@ -1073,7 +1069,7 @@ function ClientMiniApp({location,onChoose,onSwitch}: {
 
   if (publicInformationRoute) {
     return (
-      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChoose={onChoose}>
+      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChoose={onChoose}>
         <PublicInformation route={route} locale={locale} support={data.runtime?.support_text || "@Tako_Lako_N"} />
       </Shell>
     );
@@ -1081,12 +1077,12 @@ function ClientMiniApp({location,onChoose,onSwitch}: {
 
   const showCachedMenu = menuVisible && !!data.categories.length;
   if (loading && !data.runtime && !showCachedMenu) {
-    return <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} header={ui.brand} location={location} onChoose={onChoose}><div className="state">{ui.loading}</div></Shell>;
+    return <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} location={location} onChoose={onChoose}><div className="state">{ui.loading}</div></Shell>;
   }
 
   if (!data.runtime && !showCachedMenu) {
     return (
-      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} header={ui.brand} location={location} onChoose={onChoose}>
+      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} location={location} onChoose={onChoose}>
         {devSandbox ? <DevSandboxUnavailable locale={locale} /> : <PublicBotLanding locale={locale} />}
       </Shell>
     );
@@ -1118,7 +1114,7 @@ function ClientMiniApp({location,onChoose,onSwitch}: {
         {cartNote && cartLines.length>0 && <div role="status" className="notice">{cartNote}</div>}
         {delivery && checkoutOpen && !!quotedFee && threshold > subtotal && <p role="status" className="fee-progress">{services(locale).left} · {money(threshold-subtotal)}</p>}
         <Cart lines={cartLines} itemLookup={itemLookup} locale={locale} onSetLine={setLine} onRemoveLine={removeCartLine} />
-        {previewOnly ? <button className="secondary full" onClick={onChoose}>{services(locale).change}</button> : cartLines.length > 0 && !token ? accountPrompt :
+        {previewOnly ? <button className="secondary full" onClick={onChoose}>{ui.back}</button> : cartLines.length > 0 && !token ? accountPrompt :
         activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock order={activeOrder} locale={locale} /> : !!cartLines.length && cartLines.length === availableCartLines.length && <Checkout
         lines={availableCartLines}
         draft={draft}
@@ -1185,15 +1181,14 @@ function ClientMiniApp({location,onChoose,onSwitch}: {
 			/>
     ) : (
       <>
-        {!delivery ? <a className="book-now" href="#/booking"><Icon name="store" size={21}/>{services(locale).book}<Icon name="chevron-right" size={17}/></a>
-          : checkoutOpen && <div className="fee-progress">{deliveryTerms(locale,data.runtime)}</div>}
+        {delivery && checkoutOpen && <div className="fee-progress">{deliveryTerms(locale,data.runtime)}</div>}
         <Menu preview={previewOnly} categories={data.categories} cart={cart} locale={locale} onSetLine={setLine} />
         {route.name === "dish" && <Dish preview={previewOnly} key={route.id} item={itemLookup.get(route.id)} line={cart.lines[route.id]} onSetLine={setLine} locale={locale} />}
       </>
     );
 
   return (
-    <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChoose={onChoose}>
+    <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChoose={onChoose}>
       {error && (
         <div className="notice error">
           <Icon name="alert" size={18} />
@@ -1367,7 +1362,6 @@ function Shell({
   children,
   locale,
   route,
-  header,
   cartQuantity,
   runtime,
   session,
@@ -1380,7 +1374,6 @@ function Shell({
   children: React.ReactNode;
   locale: Locale;
   route: Route;
-  header: string;
   cartQuantity: number;
   runtime?: AppData["runtime"];
   session?: Session | null;
@@ -1392,78 +1385,54 @@ function Shell({
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const copy = clientCopy(locale);
-  const isRoot = route.name === "menu" || route.name === "dish";
-  const [languageOpen,setLanguageOpen] = useState(false);
+  const primary = route.name === "menu" || route.name === "dish" || route.name === "booking";
   useEffect(() => {
-    if (route.name !== "menu" || (!languageOpen && !moreOpen)) return;
+    if (!moreOpen) return;
     const back = telegram()?.BackButton;
     if (!back) return;
-    const close = () => {setLanguageOpen(false);setMoreOpen(false)};
-    back.show();
+    const close = () => setMoreOpen(false);
     back.onClick(close);
     return () => back.offClick(close);
-  }, [route, languageOpen, moreOpen]);
-  const showLocale = isRoot || isPublicInformationRoute(route);
-  useEffect(() => {setLanguageOpen(false); setMoreOpen(false)}, [route]);
+  }, [moreOpen]);
+  useEffect(() => setMoreOpen(false), [route]);
   const noServices = runtime?.accepting_orders && !runtime.pickup_enabled && !runtime.delivery_enabled;
-  const showClosedBanner = runtime && (!runtime.accepting_orders || noServices) && !dayOffOverlayOpen;
+  const showClosedBanner = route.name !== "booking" && runtime && (!runtime.accepting_orders || noServices) && !dayOffOverlayOpen;
   const delivery = location?.code === "delivery";
   const branchHoliday = !delivery && location && isLocationDayOff(runtime) ? location : undefined;
-  const orderHours = runtime?.order_open_time && runtime.order_cutoff_time
-    ? `${runtime.order_open_time}–${runtime.order_cutoff_time}`
-    : "";
-
+  const active = route.name === "booking" ? "booking" : delivery ? "delivery" : "pickup";
   return (
     <div className={dayOffOverlayOpen ? "app-shell is-day-off-blocked" : "app-shell"}>
       <header className="app-header" inert={dayOffOverlayOpen}>
         <div className="top-row">
-          <div className="header-main">
-            {!isRoot && (
-              <button className="icon-button" onClick={backToApp} aria-label={copy.back}>
-                <Icon name="arrow-left" size={20} />
-              </button>
-            )}
-
-            {isRoot && onChoose ? <button className="switch-service" onClick={onChoose} aria-label={services(locale).change}>
-              <span>{delivery ? services(locale).delivery : services(locale).area} <Icon name="chevron-down" size={16}/></span>
-              <small>{!delivery ? (runtime?.pickup_address || currentRestaurant.address) : runtime?.delivery_enabled ? orderHours : ""}</small>
-            </button> : <strong>{header.split(" — ")[0]}</strong>}
-          </div>
+          <button className="header-main" onClick={primary ? onChoose : backToApp} aria-label={copy.back}>
+            <Icon name="arrow-left" size={20} />
+            <span>Tako Lako</span>
+          </button>
           <div className="header-actions">
-			<div className="profile-actions">
-						<ProfileBadge session={session} />
-						<button className="client-more-trigger" type="button" aria-label={locale === "ru" ? "Ещё" : locale === "sr" ? "Još" : "More"} aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}><Icon name="more" size={20} /></button>
-					</div>
-            {showLocale && <button className="lang-trigger" aria-expanded={languageOpen} onClick={()=>setLanguageOpen(true)}>{locale.toUpperCase()} <Icon name="chevron-down" size={14}/></button>}
-            {languageOpen && <Sheet title="RU · SR · EN" onDismiss={()=>setLanguageOpen(false)} locale={locale}>
-              {(["ru","sr","en"] as const).map((code,index)=><button key={code} className="lang-option" aria-pressed={locale===code} onClick={()=>{setLanguageOpen(false); if(locale!==code) onLocale(code)}}>{["Русский","Srpski","English"][index]}{locale===code && <Icon name="check"/>}</button>)}
-            </Sheet>}
+            <Language locale={locale} onLocale={onLocale}/>
+            <a href="#/orders" aria-label={t(locale, "orders")}><Icon name="receipt" size={21}/></a>
+            {route.name !== "booking" && <a href="#/cart" aria-label={t(locale, "cart")}>
+              <Icon name="cart" size={21}/>
+              {cartQuantity > 0 && <small>{cartQuantity}</small>}
+            </a>}
+            <button className="client-more-trigger" type="button" aria-label={locale === "ru" ? "Ещё" : locale === "sr" ? "Još" : "More"} aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)}><Icon name="more" size={20} /></button>
           </div>
         </div>
+        {primary && <ServiceTabs locale={locale} active={active} />}
         {showClosedBanner && (branchHoliday
           ? <div className="closed-banner branch-day-banner" role="status">
             <Icon name="location" size={20} />
             <strong>{locationDayOffTitle(branchHoliday, locale)}</strong>
           </div>
           : <div className="closed-banner">{delivery && !runtime.delivery_enabled ? services(locale).closed : noServices ? checkoutCopy(locale).pickupLocationClosed : checkoutClosedText(runtime, locale)}</div>)}
-        <nav className="nav">
-          <a className={isRoot ? "active" : ""} href="#/">
-            {t(locale, "menu")}
-          </a>
-          <a className={route.name === "cart" || route.name === "checkout" ? "active" : ""} href="#/cart">
-            {t(locale, "cart")}
-          </a>
-          <a className={route.name === "orders" ? "active" : ""} href="#/orders">
-            {t(locale, "orders")}
-          </a>
-          {!isRoot && !delivery && <a className={route.name === "booking" ? "active" : ""} href="#/booking">{t(locale, "booking")}</a>}
-        </nav>
         {isOwnerTelegramId(session?.telegram_user_id) && <OwnerRoleSwitch activeRole="CLIENT" locale={locale} />}
       </header>
 		{moreOpen && createPortal(
 			<div className="client-popover-layer" onClick={() => setMoreOpen(false)}>
 				<div className="client-more-menu" role="menu" onClick={(event) => event.stopPropagation()}>
-					<a role="menuitem" href="#/support" onClick={() => setMoreOpen(false)}>{t(locale, "support")}</a>
+					<ProfileBadge session={session} />
+          <a role="menuitem" href="#/orders">{t(locale,"orders")}</a>
+          <a role="menuitem" href="#/support" onClick={() => setMoreOpen(false)}>{t(locale, "support")}</a>
 					<a role="menuitem" href="#/terms" onClick={() => setMoreOpen(false)}>{locale === "ru" ? "Условия" : locale === "sr" ? "Uslovi" : "Terms"}</a>
 					<a
 						className="developer-menu-link"
@@ -1858,7 +1827,7 @@ function pricesChanged(locale:Locale) {
 }
 
 function EmptyState({title,locale}:{title:string;locale:Locale}) {
-  return <div className="state empty"><span>{title}</span><a className="primary" href="#/">{locale==="ru"?"В меню":locale==="sr"?"Na meni":"View menu"}</a></div>;
+  return <div className="state empty"><span>{title}</span><a className="primary" href="#/menu">{locale==="ru"?"В меню":locale==="sr"?"Na meni":"View menu"}</a></div>;
 }
 
 function Cart({lines, itemLookup, locale, onSetLine, onRemoveLine}:{
@@ -1894,7 +1863,7 @@ function Cart({lines, itemLookup, locale, onSetLine, onRemoveLine}:{
           );
         })}
       </div>
-      <a href="#/" className="continue-order">+ {locale==="ru"?"Добавить блюда":locale==="sr"?"Dodaj jela":"Add dishes"}</a>
+      <a href="#/menu" className="continue-order">+ {locale==="ru"?"Добавить блюда":locale==="sr"?"Dodaj jela":"Add dishes"}</a>
     </div>
   );
 }
@@ -2831,7 +2800,7 @@ function Totals({ subtotal, total, locale, delivery }: { delivery?: boolean; sub
   return (
     <div className="totals">
       <div><span>{t(locale, "subtotal")}</span><strong>{money(subtotal)}</strong></div>
-      {delivery && <div><span>{services(locale).delivery}</span><strong>{total>subtotal ? money(total-subtotal) : services(locale).free}</strong></div>}
+      {delivery && <div><span>{clientCopy(locale).delivery}</span><strong>{total>subtotal ? money(total-subtotal) : services(locale).free}</strong></div>}
       <div><span>{t(locale, "total")}</span><strong>{money(total)}</strong></div>
     </div>
   );

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { t } from "../apps/client/src/i18n.ts";
+import { routeFromStartParam, routeService, routeToHash } from "../apps/client/src/route.ts";
 import { clientCopy, localizedWeightText } from "../apps/client/src/client-copy.ts";
 
 test("client copy covers the primary customer flow in every locale", () => {
@@ -21,13 +23,34 @@ test("client copy covers the primary customer flow in every locale", () => {
   }
 });
 
-test("both service choices, booking and fee progress are localized", async () => {
+test("the three service tabs and delivery fee are localized", async () => {
   const screen = await readFile(new URL("../apps/client/src/ServiceChoice.tsx", import.meta.url), "utf8");
-  for (const label of [
-    "Самовывоз / бронь стола", "Забронировать стол", "До бесплатной доставки",
-    "Preuzimanje / rezervacija stola", "Rezerviši sto", "Do besplatne dostave",
-    "Pickup / book a table", "Book a table", "To free delivery",
-  ]) assert.ok(screen.includes(label), label);
+  for (const [locale, delivery, pickup, booking, progress] of [
+    ["ru", "Доставка", "Самовывоз", "Бронь стола", "До бесплатной доставки"],
+    ["sr", "Dostava", "Preuzimanje", "Rezervacija", "Do besplatne dostave"],
+    ["en", "Delivery", "Pickup", "Book a table", "To free delivery"],
+  ]) {
+    const copy = clientCopy(locale);
+    assert.deepEqual([copy.delivery, copy.pickup, t(locale, "booking")], [delivery, pickup, booking]);
+    assert.ok(screen.includes(progress), progress);
+  }
+  for (const slug of ["khinkali-terracotta", "adzarski-takolako", "adzahuri-sa-mesom"]) {
+    assert.ok(screen.includes(slug + "_thumb.jpg"), slug);
+  }
+  assert.doesNotMatch(screen, /family-box|Самовывоз \/ бронь стола/);
+});
+
+test("service links open the right menu and preserve context on detail screens", () => {
+  const menu = { name: "menu" };
+  assert.equal(routeService(menu, "#/"), null);
+  assert.equal(routeService(menu, "#/delivery"), "delivery");
+  assert.equal(routeService(menu, "#/pickup?from=home"), "podbara");
+  assert.equal(routeService({ name: "booking" }, "#/booking"), "podbara");
+  assert.equal(routeService(routeFromStartParam(menu, "booking"), "#/"), "podbara");
+  for (const name of ["menu", "dish", "cart", "checkout", "orders", "order", "add"]) {
+    const route = { name, id: "1" };
+    assert.equal(routeService(route, routeToHash(route)), undefined);
+  }
 });
 
 test("shared menu portion labels follow the selected locale", () => {

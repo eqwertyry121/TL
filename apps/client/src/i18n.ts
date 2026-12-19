@@ -94,7 +94,7 @@ const dict: Record<Locale, Record<Key, string>> = {
     checkout: "Checkout",
     orders: "History",
     support: "Support",
-    booking: "Book table",
+    booking: "Book a table",
     terms: "terms of sale and delivery",
     acceptTerms: "I have read and accept the",
     termsRequired: "Accept the terms of sale and delivery",

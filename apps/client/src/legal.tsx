@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createApi } from "./api";
-import { deliveryTerms, services } from "./ServiceChoice";
+import { clientCopy } from "./client-copy";
+import { deliveryTerms } from "./ServiceChoice";
 import type { Locale, Route } from "./types";
 import { termsVersion } from "./legal-version";
 
@@ -391,7 +392,7 @@ export function Terms({ locale }: { locale: Locale }) {
     const controller = new AbortController();
     setRate("");
     createApi("delivery").runtime(controller.signal).then(runtime => {
-      if (!controller.signal.aborted) setRate(services(locale).delivery + " · " + deliveryTerms(locale, runtime, true));
+      if (!controller.signal.aborted) setRate(clientCopy(locale).delivery + " · " + deliveryTerms(locale, runtime, true));
     }).catch(() => {});
     return () => controller.abort();
   }, [locale]);

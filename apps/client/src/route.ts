@@ -1,5 +1,15 @@
 import type { Route } from "./types";
 
+// A booking always belongs to Podbara. Cart and history keep their menu.
+export function routeService(route: Route, hash: string) {
+  if (route.name === "booking") return "podbara";
+  if (route.name !== "menu") return;
+  const path = hash.split("?")[0];
+  if (path === "#/delivery") return "delivery";
+  if (path === "#/pickup") return "podbara";
+  if (path !== "#/menu") return null;
+}
+
 export function currentRoute(): Route {
   const hash = window.location.hash.replace(/^#/, "") || "/";
   const [path] = hash.split("?");
@@ -26,7 +36,7 @@ export function routeFromStartParam(route: Route, startParam: string): Route {
 export function routeToHash(route: Route): string {
   switch (route.name) {
     case "menu":
-      return "#/";
+      return "#/menu";
     case "dish":
       return `#/dish/${route.id}`;
     case "add":

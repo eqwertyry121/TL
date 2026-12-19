@@ -91,7 +91,7 @@ const copy: Record<Locale, ClientCopy> = {
     toOrder: (number) => `Za porudžbinu #${number}`, timeRemaining: "Preostalo", backToOrder: "Nazad na porudžbinu", add: "Dodaj", positionsShort: "stav.", nothingSelected: "Ništa nije izabrano", addToOrder: "Dodaj porudžbini",
     dishNotFound: "Jelo nije pronađeno", unavailable: "Jelo nije dostupno", emptyCart: "Korpa je prazna",
     forgotSomething: "Nešto ste zaboravili?", additionUnavailable: "Dodatna porudžbina nije dostupna", canAddFor: "Možete dodati još", added: "Dodato", addedAt: (time) => `Dodato u ${time}`,
-    receiving: "Preuzimanje", pickupAt: "Preuzeti", address: "Adresa", payment: "Plaćanje", delivery: "Dostava", pickup: "Lično preuzimanje", cash: "Gotovina", cashPickup: "Gotovina pri preuzimanju", card: "Kartica", paid: "PLAĆENO",
+    receiving: "Preuzimanje", pickupAt: "Preuzeti", address: "Adresa", payment: "Plaćanje", delivery: "Dostava", pickup: "Preuzimanje", cash: "Gotovina", cashPickup: "Gotovina pri preuzimanju", card: "Kartica", paid: "PLAĆENO",
     pickupAccepted: (time) => `Prihvaćeno · preuzimanje u ${time}`, pickupReady: (time) => `Spremno · čekamo vas u ${time}`, pickupCompleted: "Porudžbina je preuzeta", historyEmpty: "Istorija je prazna", showMore: "Prikaži još",
     minus: "Smanji količinu", plus: "Povećaj količinu", fewMinutes: "nekoliko minuta",
     additionalAlreadyAdded: "Dodatna porudžbina je već poslata", pickupPreparationStarted: "Kuhinja već priprema porudžbinu za izabrano vreme", additionExpired: "Prošlo je više od 5 minuta", ordersClosed: "Porudžbine su zatvorene", orderingEnded: "Prijem porudžbina je završen", cashOnly: "Dostupno samo za gotovinu", orderProgressed: "Porudžbina je već prosleđena", additionNotAllowed: "Trenutno nije moguće dodati",

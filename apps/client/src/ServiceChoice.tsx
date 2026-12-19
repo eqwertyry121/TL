@@ -1,22 +1,26 @@
 import { useEffect, useState } from "react";
-import type { ActiveLocationCode, Runtime } from "@tk-delivery/api-client/generated";
+import type { Runtime } from "@tk-delivery/api-client/generated";
 import { startVisiblePolling } from "@tk-delivery/api-client/polling";
 import { createApi } from "./api";
+import { clientCopy } from "./client-copy";
+import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { money } from "./money";
 import { telegram } from "./telegram";
 import type { Locale } from "./types";
-import photo from "../../../docs/menu_assets_from_telegram/production_media/khinkali-terracotta.jpg";
+import khinkali from "../../../docs/menu_assets_from_telegram/production_media/khinkali-terracotta_thumb.jpg";
+import khachapuri from "./assets/adzarski-takolako_thumb.jpg";
+import ojakhuri from "../../../docs/menu_assets_from_telegram/production_media/adzahuri-sa-mesom_thumb.jpg";
 
 const labels = {
-  ru: ["Как вам удобно?", "Доставка", "Самовывоз / бронь стола", "Подбара", "Забронировать стол", "Пока не принимаем заказы", "Бесплатно от", "До бесплатной доставки", "Бесплатно", "Сменить способ получения"],
-  sr: ["Kako vam odgovara?", "Dostava", "Preuzimanje / rezervacija stola", "Podbara", "Rezerviši sto", "Trenutno ne primamo porudžbine", "Besplatno od", "Do besplatne dostave", "Besplatno", "Promeni način preuzimanja"],
-  en: ["How would you like to order?", "Delivery", "Pickup / book a table", "Podbara", "Book a table", "Not taking orders right now", "Free from", "To free delivery", "Free", "Change order type"],
+  ru: ["Подбара", "Пока не принимаем заказы", "Бесплатно от", "До бесплатной доставки", "Бесплатно", "Выбрать дату и время"],
+  sr: ["Podbara", "Trenutno ne primamo porudžbine", "Besplatno od", "Do besplatne dostave", "Besplatno", "Izaberite datum i vreme"],
+  en: ["Podbara", "Not taking orders right now", "Free from", "To free delivery", "Free", "Choose a date and time"],
 };
 
 export function services(locale: Locale) {
-  const [title, delivery, restaurant, area, book, closed, freeFrom, left, free, change] = labels[locale];
-  return { title, delivery, restaurant, area, book, closed, freeFrom, left, free, change };
+  const [area, closed, freeFrom, left, free, chooseTime] = labels[locale];
+  return { area, closed, freeFrom, left, free, chooseTime };
 }
 
 export function deliveryTerms(locale: Locale, runtime?: Runtime | null, showRate = false) {
@@ -28,13 +32,46 @@ export function deliveryTerms(locale: Locale, runtime?: Runtime | null, showRate
   return money(runtime.flat_delivery_fee_minor) + (threshold ? " · " + text.freeFrom + " " + money(threshold) : "");
 }
 
-export function ServiceChoice({locale, onLocale, choose}: {
+type LanguageProps = { locale: Locale; onLocale: (locale: Locale) => void };
+
+export function Language({ locale, onLocale }: LanguageProps) {
+  return <select className="language" aria-label="Язык / Jezik / Language" value={locale} onChange={e => onLocale(e.target.value as Locale)}>
+    <option value="ru">RU</option><option value="sr">SR</option><option value="en">EN</option>
+  </select>;
+}
+
+export function ServiceTabs({ locale, active, runtime }: {
   locale: Locale;
-  onLocale: (locale: Locale) => void;
-  choose: (code: ActiveLocationCode) => void;
+  active?: "delivery" | "pickup" | "booking";
+  runtime?: Runtime;
 }) {
+  const copy = clientCopy(locale);
+  const text = services(locale);
+  const tabs = [
+    ["delivery", copy.delivery, deliveryTerms(locale, runtime), khinkali, "delivery"],
+    ["pickup", copy.pickup, text.area + " · Temerinska 44", khachapuri, "store"],
+    ["booking", t(locale, "booking"), text.chooseTime, ojakhuri, "calendar"],
+  ] as const;
+  return (
+    <nav className={active ? "nav" : "destinations"}>
+      {tabs.map(([key, label, hint, photo, icon]) => (
+        <a key={key} href={"#/" + key} aria-current={active === key ? "page" : undefined}>
+          {active ? label : <>
+            <span>
+              <Icon name={icon} size={25}/>
+              <strong>{label}</strong>
+              <small>{hint}</small>
+            </span>
+            <img src={photo} alt="" width={480} height={270} />
+          </>}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+export function ServiceChoice(props: LanguageProps) {
   const [runtime, setRuntime] = useState<Runtime>();
-  const copy = services(locale);
   useEffect(() => {
     window.scrollTo(0, 0);
     telegram()?.BackButton?.hide();
@@ -47,25 +84,10 @@ export function ServiceChoice({locale, onLocale, choose}: {
   return (
     <main className="service-home">
       <header>
-        <strong>Tako Lako</strong>
-        <select aria-label="Язык / Jezik / Language" value={locale} onChange={e => onLocale(e.target.value as Locale)}>
-          <option value="ru">RU</option><option value="sr">SR</option><option value="en">EN</option>
-        </select>
+        <h1>Tako Lako</h1>
+        <Language {...props} />
       </header>
-      <img src={photo} alt="" fetchPriority="high" width="960" height="540"/>
-      <h1>{copy.title}</h1>
-      {(["delivery","podbara"] as const).map(code => {
-        const delivery = code === "delivery";
-        return (
-          <button key={code} onClick={() => choose(code)}>
-            <Icon name={delivery ? "delivery" : "store"} size={26}/>
-            <span>{delivery ? copy.delivery : copy.restaurant}
-              <small>{delivery ? deliveryTerms(locale, runtime) : copy.area + " · Temerinska 44"}</small>
-            </span>
-            <Icon name="chevron-right" size={20}/>
-          </button>
-        );
-      })}
+      <ServiceTabs locale={props.locale} runtime={runtime} />
     </main>
   );
 }
