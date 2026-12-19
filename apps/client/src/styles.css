@@ -2762,66 +2762,28 @@ input,textarea {scroll-margin-block:5rem 8rem}
   padding-bottom: var(--safe-bottom);
   color: var(--accent);
 }
-.service-home header {
-  background: var(--accent);
-  color: var(--cream);
-  border-radius: 0 0 1.8rem 1.8rem;
-  overflow: hidden;
-}
 .service-home .brand {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
-  padding: max(1rem,env(safe-area-inset-top)) 5% .35rem;
-}
-.service-home .language {color:var(--accent)}
-.feast {
-  position: relative;
-  aspect-ratio: 2.4;
-  pointer-events: none;
-}
-.feast span {
-  position: absolute;
-  aspect-ratio: 16/9;
-  background-size: cover;
-  -webkit-mask: var(--cut) center/100% 100%;
-  mask: var(--cut) center/100% 100%;
-}
-/* Use the existing 16:9 menu photos. Each silhouette is in the same 960 × 540 frame. */
-.feast .bread {
-  width: 68%; left: 20%; top: 43%;
-  transform: translate(-48%,-47%) rotate(-5deg);
-  background-image: url("./assets/adzarski-takolako_thumb.jpg");
-  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M124 357Q126 339 165 291L224 217Q253 180 304 162L373 126Q418 103 461 88L554 71Q605 62 660 70L751 58Q806 51 800 103L785 166Q756 274 609 363Q550 400 472 417Q250 481 190 410L151 405Q128 388 124 357Z'/%3E%3C/svg%3E");
-}
-.feast .stew {
-  width: 55%; left: 92%; top: 44%;
-  transform: translate(-48%,-50%) rotate(14deg);
-  background-image: url("../../../docs/menu_assets_from_telegram/production_media/adzahuri-sa-mesom_thumb.jpg");
-  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M166 245C165 132 303 31 464 30C624 28 768 122 758 240C750 309 708 409 637 459Q530 527 396 503C300 491 230 459 195 361Q167 297 166 245Z'/%3E%3C/svg%3E");
-}
-.feast .salad {
-  width: 44%; left: 35%; top: 89%;
-  transform: translate(-51%,-50%) rotate(-18deg);
-  background-image: url("../../../docs/menu_assets_from_telegram/production_media/gruzijska-salata_thumb.jpg");
-  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M131 291C115 149 293 32 493 28C710 17 842 116 840 256C847 407 658 519 450 513C280 510 143 414 131 291Z'/%3E%3C/svg%3E");
-}
-.feast .khinkali {
-  width: 82%; left: 56%; top: 29%;
-  transform-origin: 52% 62%;
-  transform: translate(-52%,-62%) rotate(22deg);
-  background-image: url("../../../docs/menu_assets_from_telegram/production_media/khinkali-terracotta.jpg");
-  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M430 249Q427 241 441 237Q443 228 463 229Q468 217 474 224Q485 220 486 232Q493 236 488 244Q491 270 504 287Q556 288 571 308L597 346Q621 383 595 408L576 427Q546 438 520 447Q467 457 423 427Q380 407 394 376L402 347Q407 327 430 310Q443 292 430 249Z'/%3E%3C/svg%3E");
-}
-.feast .khinkali:last-child {
-  width: 96%; left: 65%; top: 85%;
-  transform-origin: 33% 52%;
-  transform: translate(-33%,-52%) rotate(-24deg);
-  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M298 190L311 180Q318 170 330 166Q340 169 343 180Q351 177 358 187L359 233Q415 248 434 292L432 314L402 346L391 371Q357 408 287 385Q230 374 210 324Q211 296 245 269L289 230Z'/%3E%3C/svg%3E");
+  padding: max(clamp(.75rem, 10svh - 3rem, 2.5rem), env(safe-area-inset-top)) 4% clamp(.5rem, 6svh - 1.8rem, 1.6rem);
 }
 .service-home h1 {
-  font: bold clamp(2.35rem,10.6vw,3.6rem)/1 var(--font-display);
+  grid-column: 2;
+  font: bold clamp(2rem,10vw,3.6rem)/1 var(--font-display);
   letter-spacing: -.06em;
+}
+.service-home .language {
+  justify-self: end;
+  padding: 0 .35rem;
+}
+.feast {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: clamp(6rem, 50svh - 7.5rem, 26svh);
+  object-fit: contain;
+  pointer-events: none;
 }
 .language {
   border: 1px solid var(--line);

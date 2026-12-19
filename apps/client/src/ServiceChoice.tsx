@@ -3,6 +3,7 @@ import type { Runtime } from "@tk-delivery/api-client/generated";
 import { startVisiblePolling } from "@tk-delivery/api-client/polling";
 import { createApi } from "./api";
 import { clientCopy } from "./client-copy";
+import chef from "./assets/tako-lako-chef.webp";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { money } from "./money";
@@ -84,10 +85,7 @@ export function ServiceChoice(props: LanguageProps) {
     <main className="service-home">
       <header>
         <div className="brand"><h1>Tako Lako</h1><Language {...props}/></div>
-        <div className="feast" aria-hidden="true">
-          <span className="bread"/><span className="stew"/><span className="salad"/>
-          <span className="khinkali"/><span className="khinkali"/>
-        </div>
+        <img className="feast" aria-hidden="true" alt="" src={chef} width={1160} height={528} fetchPriority="high" />
       </header>
       <ServiceTabs locale={props.locale} runtime={runtime} />
     </main>
