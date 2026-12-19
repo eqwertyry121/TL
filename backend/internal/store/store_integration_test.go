@@ -960,7 +960,7 @@ func TestAdminOrdersSupportsFiltersAndPagination(t *testing.T) {
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111001", "Novi Sad one", "idem-admin-orders-1", now)
 	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111002", "Novi Sad two", "idem-admin-orders-2", now.Add(time.Second))
 
@@ -1006,7 +1006,7 @@ func TestAdminOrdersDateFilterUsesBelgradeLocalDayBounds(t *testing.T) {
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
-	base := time.Now().UTC()
+	base := deliveryTestMorning()
 	beforeDay := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111301", "Novi Sad before local day", "idem-admin-date-before", base)
 	startOfDay := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111302", "Novi Sad start local day", "idem-admin-date-start", base.Add(time.Minute))
 	endOfDay := createVerifiedCashOrder(t, ctx, st, clientTelegramID+2, "+38160111303", "Novi Sad end local day", "idem-admin-date-end", base.Add(2*time.Minute))
@@ -1284,8 +1284,9 @@ func TestClientOrderAccessIsScopedToSessionUser(t *testing.T) {
 	defer pool.Close()
 
 	firstClientSession := clientSession(t, ctx, st, clientTelegramID)
-	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111331", "Novi Sad first client", "idem-client-scope-first", time.Now().UTC())
-	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111332", "Novi Sad second client", "idem-client-scope-second", time.Now().UTC().Add(time.Second))
+	now := deliveryTestMorning()
+	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111331", "Novi Sad first client", "idem-client-scope-first", now)
+	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111332", "Novi Sad second client", "idem-client-scope-second", now.Add(time.Second))
 
 	page, err := st.ClientOrders(ctx, firstClientSession, store.ClientOrderFilter{Limit: 20})
 	if err != nil {
@@ -1323,7 +1324,7 @@ func TestClientBootstrapOrdersPreferActiveAndFallbackToLatest(t *testing.T) {
 	courierSession := adminSession
 	courierSession.ActiveRole = core.RoleCourier
 	clientListSession := clientSession(t, ctx, st, clientTelegramID)
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 
 	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111401", "Novi Sad bootstrap one", "idem-client-bootstrap-1", now)
 	if _, err := st.MarkReady(ctx, kitchenSession, firstOrder.ID, "idem-ready-client-bootstrap-1", "ready-hash-client-bootstrap-1"); err != nil {
@@ -2149,7 +2150,7 @@ func TestOrderListQueryCountIsBoundedByOrderCount(t *testing.T) {
 	courierSession := adminSession
 	courierSession.ActiveRole = core.RoleCourier
 
-	now := time.Now().UTC().AddDate(0, 0, 1).Truncate(24 * time.Hour).Add(5 * time.Hour)
+	now := deliveryTestMorning()
 	orderIDs := make([]uuid.UUID, 0, 20)
 	for i := 0; i < 20; i++ {
 		order := createVerifiedCashOrder(
@@ -2339,7 +2340,7 @@ func TestDevConcurrentOrdersBypassSingleActiveGuard(t *testing.T) {
 	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 	firstSession, firstInput := prepareCashOrderForCart(t, ctx, st, clientTelegramID, "+38160111911", "DEV concurrent one", []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, now)
 	firstInput.AllowConcurrentActiveOrders = true
 	first, err := st.CreateCashOrder(ctx, firstSession, firstInput, "idem-dev-concurrent-one", "hash-dev-concurrent-one", now)
@@ -2602,6 +2603,12 @@ func middayTestTimezone(now time.Time) string {
 	default:
 		return fmt.Sprintf("Etc/GMT+%d", -offsetHours)
 	}
+}
+
+// Start multi-order fixtures early enough for the single courier to have free slots.
+// Use tomorrow because PostgreSQL checks calculation expiry against its own clock.
+func deliveryTestMorning() time.Time {
+	return time.Now().UTC().AddDate(0, 0, 1).Truncate(24 * time.Hour).Add(5 * time.Hour)
 }
 
 func createVerifiedCashOrder(t *testing.T, ctx context.Context, st *store.Store, telegramID int64, phone, address, idempotencyKey string, now time.Time) core.Order {
