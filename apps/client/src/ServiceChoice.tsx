@@ -83,8 +83,11 @@ export function ServiceChoice(props: LanguageProps) {
   return (
     <main className="service-home">
       <header>
-        <h1>Tako Lako</h1>
-        <Language {...props} />
+        <div className="brand"><h1>Tako Lako</h1><Language {...props}/></div>
+        <div className="feast" aria-hidden="true">
+          <span className="bread"/><span className="stew"/><span className="salad"/>
+          <span className="khinkali"/><span className="khinkali"/>
+        </div>
       </header>
       <ServiceTabs locale={props.locale} runtime={runtime} />
     </main>

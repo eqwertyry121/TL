@@ -169,8 +169,10 @@ export function SettingsSection({ settings, demoMode, onSave }: { settings: Sett
 
       <div className="panel settings-card">
         <div className="settings-card-head"><h2>Время доставки</h2></div>
-        <label className="check"><input type="checkbox" checked={form.delivery_timing_enabled} onChange={(event) => setForm({ ...form, delivery_timing_enabled: event.target.checked })} /> Разрешить выбор времени</label>
-        <p className="muted">Первое время через 30 минут · один заказ на каждые 30 минут · последнее время 21:00</p>
+        <label className="check"><input type="checkbox" checked={form.delivery_timing_enabled} onChange={(event) => setForm({ ...form, delivery_timing_enabled: event.target.checked })} /> Ограничить доставку до одного заказа в 30 минут</label>
+        <p className="muted">{form.delivery_timing_enabled
+          ? "Если до закрытия нет свободного интервала, приём заказов остановится."
+          : "Принимаем заказы по графику доставки в порядке очереди."}</p>
       </div>
 
       <div className="panel settings-card">

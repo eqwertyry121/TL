@@ -19,6 +19,7 @@ type DeliveryLocationSettings struct {
 	DispatchAddress string `json:"dispatch_address"`
 	inheritsCutoff  bool
 	manuallyClosed  bool
+	timingEnabled   bool
 	Location        string `json:"location"`
 	Enabled         bool   `json:"enabled"`
 	FeeMinor        int    `json:"fee_minor"`
@@ -34,13 +35,13 @@ func loadDeliveryLocation(ctx context.Context, q staffQueryer, location string, 
 	query := `SELECT COALESCE(l.enabled,a.delivery_enabled), COALESCE(l.fee_minor,a.flat_delivery_fee_minor),
 		l.free_from_minor, COALESCE(l.minimum_minor,a.delivery_minimum_order_minor), COALESCE(l.prep_minutes,a.delivery_min_lead_minutes),
 		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address, l.location_code='telep' AND l.prep_minutes IS NULL,
-		r.manually_closed,a.currency,a.max_item_quantity
+		r.manually_closed,a.currency,a.max_item_quantity,a.delivery_timing_enabled
 		FROM reservation_locations r JOIN location_delivery_settings l ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true AND NOT r.retired`
 	if lock {
 		query += " FOR SHARE OF r,l,a"
 	}
 	err := q.QueryRow(ctx, query, location).Scan(&settings.Enabled, &settings.FeeMinor,
-		&settings.FreeFromMinor, &settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff, &settings.manuallyClosed, &settings.currency, &settings.maxItemQuantity)
+		&settings.FreeFromMinor, &settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff, &settings.manuallyClosed, &settings.currency, &settings.maxItemQuantity, &settings.timingEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return settings, core.ErrRestaurantClosed
 	}
@@ -143,6 +144,7 @@ func (s *Store) UpdateDeliveryLocation(ctx context.Context, sess core.Session, i
 
 func applyDeliveryLocation(settings core.Settings, delivery DeliveryLocationSettings) core.Settings {
 	settings.DeliveryEnabled = delivery.Enabled
+	settings.DeliveryTimingEnabled = delivery.timingEnabled
 	settings.FlatDeliveryFeeMinor = delivery.FeeMinor
 	settings.DeliveryMinimumOrderMinor = delivery.MinimumMinor
 	settings.DeliveryFreeFromMinor = delivery.FreeFromMinor

@@ -53,6 +53,7 @@ import {
   syncBackButton,
 } from "./telegram";
 import type { Api, AppData, Calculation, CashLocationChallenge, CartLine, CartState, CheckoutDraft, Locale, PickupSlots, Route, Session, VerifiedContact } from "./types";
+import { bookingDate, bookingDays } from "./booking";
 import type { DeliverySlots } from "@tk-delivery/api-client/generated";
 
 const clientBotMiniAppURL = "https://t.me/TakoLako_main_bot?startapp";
@@ -217,7 +218,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   const deliveryEnabled = data.runtime?.delivery_enabled === true;
   const persistentCityEnabled = verifiedContact?.city_verification_enabled === true;
   const savedCityVerified = persistentCityEnabled && Boolean(verifiedContact?.city_verified_at);
-  const deliveryTimingEnabled = data.runtime?.delivery_timing_enabled === true;
+  const deliveryTimingEnabled = delivery && data.runtime?.delivery_timing_enabled === true;
   const routedOrder = route.name === "order"
     ? data.orders.find((order) => order.id === route.id)
     : route.name === "add"
@@ -399,6 +400,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   useEffect(() => {
     if (!token || !inCart || fulfillmentType !== "delivery" || !deliveryEnabled || !deliveryTimingEnabled || !checkoutOpen || !cartQuantity) {
       setDeliverySlots(null);
+      if (fulfillmentType === "delivery") setSlotError("");
       return;
     }
     let alive = true;
@@ -512,7 +514,6 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
 				if (currentLocation && reservationGuests > currentLocation.max_guests) {
 					setReservationGuests(currentLocation.max_guests);
 					setReservationAvailability(null);
-					setReservationDay("");
 					setSelectedReservation(null);
 					setReservationIdempotencyKey("");
 					setError("");
@@ -522,7 +523,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
 				const availability = availabilityResult.value;
 				setReservationAvailability(availability);
 				if (availability) {
-					setReservationDay((current) => availability.days.some((day) => day.date === current && day.minutes.length) ? current : availability.days.find((day) => day.minutes.length)?.date || "");
+					setReservationDay(current => bookingDate(current, availability.days));
 					setSelectedReservation((current) => current && availability.days.some((day) => day.date === current.date && day.minutes.includes(current.minute)) ? current : null);
 				}
 			} catch (err) {
@@ -687,7 +688,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   }
 
   const activeCalc = useRef("");
-  activeCalc.current = fulfillmentType + checkoutCartKey + ":" + quotedFee;
+  activeCalc.current = fulfillmentType + checkoutCartKey + ":" + quotedFee + ":" + deliveryTimingEnabled;
   useEffect(() => {
     if (calculation && (!checkoutOpen || calculation.delivery_fee_minor !== quotedFee)) {
       setCalculation(null);
@@ -861,7 +862,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
       return;
     }
     if (deliverySelected && deliveryTimingEnabled && !deliverySlots?.asap) {
-      setError(checkoutCopy(locale).nextDeliveryTime);
+      setError(deliveryTimingCopy(locale).noTimes);
       return;
     }
     submitLock.current=true;
@@ -1022,7 +1023,9 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   }
 
 	async function submitReservation() {
-		if (!token || !reservationLocation || !selectedReservation || reservationSubmitting) return;
+		if (!token || !reservationLocation || !selectedReservation || reservationSubmitting || reservationLoading ||
+			selectedReservation.date !== reservationDay || reservationAvailability?.guests !== reservationGuests ||
+			!reservationAvailability.days.some(day => day.date === reservationDay && day.minutes.includes(selectedReservation.minute))) return;
 		setReservationSubmitting(true);
 		setError("");
 		const key = reservationIdempotencyKey || crypto.randomUUID();
@@ -1120,8 +1123,8 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
     ) : inCart ? (
       <>
         {cartNote && cartLines.length>0 && <div role="status" className="notice">{cartNote}</div>}
-        {delivery && checkoutOpen && !!quotedFee && threshold > subtotal && <p role="status" className="fee-progress">{services(locale).left} · {money(threshold-subtotal)}</p>}
-        <Cart lines={cartLines} itemLookup={itemLookup} locale={locale} onSetLine={setLine} onRemoveLine={removeCartLine} />
+        <Cart lines={cartLines} itemLookup={itemLookup} locale={locale} onSetLine={setLine} onRemoveLine={removeCartLine}
+          subtotal={subtotal} target={delivery && checkoutOpen && data.runtime?.flat_delivery_fee_minor && cartLines.length === availableCartLines.length ? threshold : 0} />
         {previewOnly ? <button className="secondary full" onClick={onChoose}>{ui.back}</button> : cartLines.length > 0 && !token ? accountPrompt :
         activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock order={activeOrder} locale={locale} /> : !!cartLines.length && cartLines.length === availableCartLines.length && <Checkout
         lines={availableCartLines}
@@ -1182,7 +1185,12 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
 				loading={reservationLoading}
 				submitting={reservationSubmitting}
 
-				onGuests={(guests) => { setReservationAvailability(null); setReservationLoading(true); setReservationGuests(guests); setReservationDay(""); setSelectedReservation(null); setReservationIdempotencyKey(""); }}
+				onGuests={(guests) => {
+					setReservationLoading(true);
+					setReservationGuests(guests);
+					setSelectedReservation(null);
+					setReservationIdempotencyKey("");
+				}}
 				onDay={(day) => { setReservationDay(day); setSelectedReservation(null); }}
 				onSelect={(date, minute) => { setSelectedReservation({ date, minute }); setReservationIdempotencyKey(""); }}
 				onSubmit={submitReservation}
@@ -1839,7 +1847,9 @@ function EmptyState({title,locale}:{title:string;locale:Locale}) {
   return <div className="state empty"><span>{title}</span><a className="primary" href="#/menu">{locale==="ru"?"В меню":locale==="sr"?"Na meni":"View menu"}</a></div>;
 }
 
-function Cart({lines, itemLookup, locale, onSetLine, onRemoveLine}:{
+function Cart({lines, itemLookup, locale, onSetLine, onRemoveLine, subtotal, target}:{
+  subtotal: number;
+  target: number;
   lines: CartLine[];
   itemLookup: Map<string,MenuItem>;
   locale: Locale;
@@ -1848,6 +1858,7 @@ function Cart({lines, itemLookup, locale, onSetLine, onRemoveLine}:{
 }) {
   const copy=clientCopy(locale);
   if(!lines.length) return <EmptyState title={copy.emptyCart} locale={locale}/>;
+  const left = target - subtotal;
   return (
     <div className="page narrow cart-page">
       <h1>{t(locale, "cart")}</h1>
@@ -1872,7 +1883,15 @@ function Cart({lines, itemLookup, locale, onSetLine, onRemoveLine}:{
           );
         })}
       </div>
-      <a href="#/menu" className="continue-order">+ {locale==="ru"?"Добавить блюда":locale==="sr"?"Dodaj jela":"Add dishes"}</a>
+      <a href="#/menu" className={target > 0 ? (left > 0 ? "delivery-goal" : "delivery-goal done") : "continue-order"}>
+        {target > 0 && <div role="status" aria-atomic="true">
+          <Icon name={left > 0 ? "delivery" : "check"} size={24}/>
+          {left > 0 ? <span>{services(locale).left}<strong>{money(left)}</strong></span> :
+            <strong>{locale==="ru"?"Доставка бесплатна":locale==="sr"?"Besplatna dostava":"Free delivery"}</strong>}
+          <progress aria-hidden="true" value={Math.min(subtotal,target)} max={target}/>
+        </div>}
+        <span><Icon name="plus" size={18}/>{locale==="ru"?"Добавить блюда":locale==="sr"?"Dodaj jela":"Add dishes"}</span>
+      </a>
     </div>
   );
 }
@@ -1984,7 +2003,7 @@ function Checkout({
     let alive=true;
     const timer=setTimeout(()=>void onCalculate().catch(error=>{if(alive)setCalculationError(errorText(error,locale))}),180);
     return ()=>{alive=false;clearTimeout(timer)};
-  }, [signature,attempt,checkoutOpen,deliveryEnabled,pickupEnabled,fulfillmentType,calculation]);
+  }, [signature,attempt,checkoutOpen,deliveryEnabled,deliveryTimingEnabled,pickupEnabled,fulfillmentType,calculation]);
 
   const deliverySelected = fulfillmentType === "delivery";
   const locationRequired = paymentMethod !== "crypto" && cashLocationRequired;
@@ -2019,7 +2038,7 @@ function Checkout({
       : !pickupTimeReady
         ? copy.nextPickupTime
         : !deliveryTimeReady
-          ? copy.nextDeliveryTime
+          ? slotError || (deliverySlots ? timingCopy.noTimes : timingCopy.loadingTimes)
           : !locationVerified
             ? copy.nextLocation
             : !termsAccepted
@@ -2157,37 +2176,22 @@ function Checkout({
 function deliveryTimingCopy(locale: Locale) {
   return {
     ru: {
-      title: "Когда доставить?",
+      title: "Время доставки",
       asap: "Как можно скорее",
-      asapHint: "в порядке очереди",
-      scheduled: "Ко времени",
-      scheduledHint: "свободный интервал",
-      queue: "Очередь кухни",
-      availableTimes: "Свободное время",
       loadingTimes: "Загружаем время…",
       noTimes: "Сегодня свободного времени больше нет",
       kitchenSetsTime: "После оформления кухня назначит время готовности и сообщит вам.",
     },
     sr: {
-      title: "Kada želite dostavu?",
+      title: "Vreme dostave",
       asap: "Što pre",
-      asapHint: "po redosledu",
-      scheduled: "Do vremena",
-      scheduledHint: "slobodan termin",
-      queue: "Red u kuhinji",
-      availableTimes: "Slobodno vreme",
       loadingTimes: "Učitavamo termine…",
       noTimes: "Danas više nema slobodnih termina",
       kitchenSetsTime: "Nakon poručivanja kuhinja će odrediti vreme pripreme i obavestiti vas.",
     },
     en: {
-      title: "When should we deliver?",
+      title: "Delivery time",
       asap: "As soon as possible",
-      asapHint: "in queue order",
-      scheduled: "By a time",
-      scheduledHint: "available slot",
-      queue: "Kitchen queue",
-      availableTimes: "Available times",
       loadingTimes: "Loading times…",
       noTimes: "There are no available times left today",
       kitchenSetsTime: "After checkout, the kitchen will set the preparation time and let you know.",
@@ -2202,7 +2206,6 @@ function checkoutCopy(locale: Locale) {
       nextAddress: "Заполните улицу и номер",
       nextLocation: "Следующий шаг: геолокация",
       nextPickupTime: "Выберите время самовывоза",
-      nextDeliveryTime: "Выберите желаемое время",
       nextTerms: "Примите условия",
       readyToOrder: "Всё готово",
       deliveryTitle: "Доставка",
@@ -2245,7 +2248,6 @@ function checkoutCopy(locale: Locale) {
       nextAddress: "Unesite ulicu i broj",
       nextLocation: "Sledeće: potvrdite lokaciju",
       nextPickupTime: "Izaberite vreme preuzimanja",
-      nextDeliveryTime: "Izaberite željeno vreme",
       nextTerms: "Prihvatite uslove",
       readyToOrder: "Sve je spremno",
       deliveryTitle: "Dostava",
@@ -2288,7 +2290,6 @@ function checkoutCopy(locale: Locale) {
       nextAddress: "Enter the street and house number",
       nextLocation: "Next: confirm location",
       nextPickupTime: "Choose a pickup time",
-      nextDeliveryTime: "Choose a preferred time",
       nextTerms: "Accept the terms",
       readyToOrder: "Ready to order",
       deliveryTitle: "Delivery",
@@ -2707,10 +2708,10 @@ function Booking({
 			</div>
 		);
 	}
-	const hasSlots = Boolean(availability?.days.some((day) => day.minutes.length));
+	const refreshing = loading || availability?.guests !== guests;
 	const location = locations.find((item) => item.code === locationCode);
-	const availableDays = availability?.days.filter((item) => item.minutes.length) || [];
-	const activeDay = availableDays.find((item) => item.date === day) || availableDays[0];
+	const availableDays = bookingDays(availability?.days || [], day);
+	const activeDay = availableDays.find(item => item.date === day);
 	return (
 		<div className="page narrow booking-page">
 			<div className="page-title booking-title"><h1>{copy.title}</h1><p>{location?.address}</p></div>
@@ -2726,20 +2727,24 @@ function Booking({
 				<section className="booking-days">
 					<div className="booking-date-list" aria-label={copy.chooseDate}>
 						{availableDays.map((item) => (
-							<button type="button" className={activeDay.date === item.date ? "active" : ""} aria-pressed={activeDay.date === item.date} key={item.date} onClick={() => onDay(item.date)}>{formatBookingDateCompact(item.date, locale)}</button>
+							<button type="button" className={activeDay.date === item.date ? "active" : ""} aria-pressed={activeDay.date === item.date} key={item.date} disabled={submitting} onClick={() => onDay(item.date)}>{formatBookingDateCompact(item.date, locale)}</button>
 						))}
 					</div>
-					<strong className="booking-time-label">{copy.chooseTime}</strong>
-					<div className="booking-hours">
-						{activeDay.minutes.map((minute) => {
-							const active = selected?.date === activeDay.date && selected.minute === minute;
-							return <button type="button" className={active ? "active" : ""} key={minute} disabled={submitting} onClick={() => onSelect(activeDay.date, minute)}>{formatBookingTime(minute)}</button>;
-						})}
-					</div>
+					{refreshing || !activeDay.minutes.length ? (
+						<div className="booking-empty" role="status">{refreshing ? copy.loading : copy.noSlots}</div>
+					) : <>
+						<strong className="booking-time-label">{copy.chooseTime}</strong>
+						<div className="booking-hours">
+							{activeDay.minutes.map((minute) => {
+								const active = selected?.date === activeDay.date && selected.minute === minute;
+								return <button type="button" className={active ? "active" : ""} key={minute} disabled={submitting} onClick={() => onSelect(activeDay.date, minute)}>{formatBookingTime(minute)}</button>;
+							})}
+						</div>
+					</>}
 				</section>
 			)}
-			{!loading && !hasSlots && <div className="booking-empty">{copy.empty}</div>}
-			{selected && (
+			{!loading && !activeDay && <div className="booking-empty">{copy.empty}</div>}
+			{selected && selected.date === day && !refreshing && (
 				<div className="booking-submit-bar">
 					<div><span>{reservationLocationName(location.code, locale, location.name)} · {formatBookingDate(selected.date, locale)}</span><strong>{formatBookingTime(selected.minute)} · {copy.guests(guests)}</strong></div>
 					<button className="primary" type="button" disabled={submitting} onClick={onSubmit}>{submitting ? copy.booking : copy.submit}</button>
@@ -2754,21 +2759,21 @@ function bookingCopy(locale: Locale) {
 	if (locale === "sr") return {
 		title: "Rezervacija stola", loading: "Učitavanje...", booked: "Rezervacija je potvrđena",
 		locationLabel: "Lokacija", closed: "Rezervacije su trenutno zatvorene",
-		guestLabel: "Broj gostiju", guestsLabel: "Gosti", timeLabel: "Vreme", chooseDate: "Izaberite datum", chooseTime: "Slobodno vreme", guests: (count: number) => `${count} ${count % 100 >= 11 && count % 100 <= 14 ? "gostiju" : count % 10 === 1 ? "gost" : count % 10 >= 2 && count % 10 <= 4 ? "gosta" : "gostiju"}`, noSlots: "Nema mesta", empty: "Trenutno nema slobodnih termina.",
+		guestLabel: "Broj gostiju", guestsLabel: "Gosti", timeLabel: "Vreme", chooseDate: "Izaberite datum", chooseTime: "Slobodno vreme", guests: (count: number) => `${count} ${count % 100 >= 11 && count % 100 <= 14 ? "gostiju" : count % 10 === 1 ? "gost" : count % 10 >= 2 && count % 10 <= 4 ? "gosta" : "gostiju"}`, noSlots: "Nema mesta za ovaj datum. Izaberite drugi dan ili promenite broj gostiju.", empty: "Trenutno nema slobodnih termina.",
 		submit: "REZERVIŠI", booking: "REZERVIŠEMO...", cancel: "OTKAŽI REZERVACIJU", cancelling: "OTKAZUJEMO...",
 		cancelTitle: "Otkazati rezervaciju?", cancelMessage: "Termin će odmah biti oslobođen.", cancelConfirm: "Otkaži",
 	};
 	if (locale === "en") return {
 		title: "Table booking", loading: "Loading...", booked: "Booking confirmed",
 		locationLabel: "Location", closed: "Bookings are currently closed",
-		guestLabel: "Number of guests", guestsLabel: "Guests", timeLabel: "Time", chooseDate: "Choose a date", chooseTime: "Available times", guests: (count: number) => `${count} ${count === 1 ? "guest" : "guests"}`, noSlots: "Full", empty: "There are currently no available times.",
+		guestLabel: "Number of guests", guestsLabel: "Guests", timeLabel: "Time", chooseDate: "Choose a date", chooseTime: "Available times", guests: (count: number) => `${count} ${count === 1 ? "guest" : "guests"}`, noSlots: "No tables available for this date. Choose another day or change the party size.", empty: "There are currently no available times.",
 		submit: "BOOK TABLE", booking: "BOOKING...", cancel: "CANCEL BOOKING", cancelling: "CANCELLING...",
 		cancelTitle: "Cancel the booking?", cancelMessage: "The time will become available immediately.", cancelConfirm: "Cancel",
 	};
 	return {
 		title: "Бронь стола", loading: "Загрузка...", booked: "Бронь подтверждена",
 		locationLabel: "Точка", closed: "Бронирование временно закрыто",
-		guestLabel: "Количество гостей", guestsLabel: "Гости", timeLabel: "Время", chooseDate: "Выберите дату", chooseTime: "Свободное время", guests: (count: number) => `${count} ${count % 100 >= 11 && count % 100 <= 14 ? "гостей" : count % 10 === 1 ? "гость" : count % 10 >= 2 && count % 10 <= 4 ? "гостя" : "гостей"}`, noSlots: "Мест нет", empty: "Сейчас свободного времени нет.",
+		guestLabel: "Количество гостей", guestsLabel: "Гости", timeLabel: "Время", chooseDate: "Выберите дату", chooseTime: "Свободное время", guests: (count: number) => `${count} ${count % 100 >= 11 && count % 100 <= 14 ? "гостей" : count % 10 === 1 ? "гость" : count % 10 >= 2 && count % 10 <= 4 ? "гостя" : "гостей"}`, noSlots: "На эту дату мест нет. Выберите другой день или измените число гостей.", empty: "Сейчас свободного времени нет.",
 		submit: "ЗАБРОНИРОВАТЬ", booking: "БРОНИРУЕМ...", cancel: "ОТМЕНИТЬ БРОНЬ", cancelling: "ОТМЕНЯЕМ...",
 		cancelTitle: "Отменить бронь?", cancelMessage: "Время сразу станет доступно другим гостям.", cancelConfirm: "Отменить",
 	};

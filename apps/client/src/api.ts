@@ -158,7 +158,7 @@ function demoApi(location: MenuLocationCode): Api {
         currency: "RSD",
         expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
       } satisfies Calculation;
-      if (fulfillmentType === "delivery") {
+      if (fulfillmentType === "delivery" && runtime.delivery_timing_enabled) {
         const target = timing.delivery_requested_at || new Date(Date.now() + 40 * 60 * 1000).toISOString();
         Object.assign(calculation, { delivery_target_at: target, delivery_queue_delay_minutes: 0 });
       }

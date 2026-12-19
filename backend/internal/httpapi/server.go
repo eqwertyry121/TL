@@ -459,7 +459,7 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 		PickupMinLeadMinutes:      settings.PickupMinLeadMinutes,
 		PickupSlotMinutes:         settings.PickupSlotMinutes,
 		PickupLastTime:            settings.PickupLastTime,
-		DeliveryTimingEnabled:     true,
+		DeliveryTimingEnabled:     location == core.DeliveryLocation && settings.DeliveryTimingEnabled,
 		DeliveryMinLeadMinutes:    settings.DeliveryMinLeadMinutes,
 		DeliverySlotMinutes:       settings.DeliverySlotMinutes,
 		DeliveryLastTargetTime:    settings.DeliveryLastTargetTime,

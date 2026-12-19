@@ -1767,27 +1767,12 @@ textarea {
 .delivery-timing { display:grid; gap:.55rem; border-top:1px solid rgba(107,31,42,.08); padding:.7rem .05rem 0; }
 .delivery-timing-head { display:flex; align-items:baseline; justify-content:space-between; gap:.7rem; }
 .delivery-timing-head strong { font-size:.9rem; }
-.delivery-timing-head small { color:var(--muted); font-size:.7rem; font-weight:800; }
-.delivery-timing-modes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem; }
-.delivery-timing-modes button { display:grid; min-width:0; min-height:3.25rem; gap:.1rem; padding:.6rem .7rem; border:1px solid #dfd1c2; border-radius:.85rem; background:#fffaf2; color:var(--text); text-align:left; }
-.delivery-timing-modes button strong { font-size:.78rem; }
-.delivery-timing-modes button small { overflow:hidden; color:var(--muted); font-size:.64rem; text-overflow:ellipsis; white-space:nowrap; }
-.delivery-timing-modes button.active { border-color:#7c2d38; background:linear-gradient(145deg,#8e3140,#651d29); color:#fffdf8; box-shadow:0 .35rem .8rem rgba(77,20,29,.16); }
-.delivery-timing-modes button.active small { color:rgba(255,253,248,.8); }
 .delivery-timing-summary { display:grid; gap:.12rem; border-radius:.75rem; padding:.55rem .65rem; background:#f7efe4; line-height:1.25; }
 .delivery-timing-summary strong { font-size:.82rem; }
 .delivery-timing-summary small { color:var(--muted); font-size:.7rem; }
 .delivery-timing-summary.has-queue { border:1px solid rgba(166,105,31,.24); background:rgba(206,163,76,.13); }
-.scheduled-delivery-picker { display:grid; gap:.45rem; }
-.scheduled-delivery-picker > small { color:var(--muted); font-size:.68rem; line-height:1.3; }
-.delivery-slots { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.4rem; }
-.delivery-slots button { min-height:2.55rem; border:1px solid #dfd1c2; border-radius:.75rem; background:#fffaf2; color:var(--text); font-size:.76rem; font-weight:850; }
-.delivery-slots button.active { border-color:#7c2d38; background:linear-gradient(145deg,#8e3140,#651d29); color:#fffdf8; box-shadow:0 .3rem .7rem rgba(77,20,29,.16); }
-.delivery-timing-final { display:flex; align-items:baseline; gap:.25rem; padding:.7rem .85rem; border:1px solid var(--line); border-radius:.9rem; background:rgba(255,255,255,.45); }
-.delivery-timing-final strong { margin-left:auto; }
 .delivery-order-timing { display:grid; gap:.3rem; }
 .delivery-order-timing small { color:var(--muted); }
-@media (max-width:360px) { .delivery-slots { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 
 .cash-location {
   display: grid;
@@ -2726,17 +2711,113 @@ input,textarea {scroll-margin-block:5rem 8rem}
 }
 
 
+.continue-order, .delivery-goal > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 44px;
+  font-weight: 700;
+}
+.delivery-goal {
+  background: var(--accent);
+  border-radius: var(--radius-md);
+  color: white;
+  padding: .85rem 1rem 0;
+}
+.delivery-goal.done {background: #455729}
+.delivery-goal > div {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: .65rem .8rem;
+  font-size: .93rem;
+}
+.delivery-goal strong {
+  display: block;
+  font-size: 1.26rem;
+  font-variant-numeric: tabular-nums;
+}
+.delivery-goal > span {font-size:.9rem}
+.delivery-goal progress {
+  grid-column: 1/-1;
+  width: 100%;
+  height: .4rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 1rem;
+  appearance: none;
+  background: #ffffff40;
+}
+.delivery-goal progress::-webkit-progress-bar {background: transparent}
+.delivery-goal progress::-webkit-progress-value {background: #ffce78; border-radius: 1rem}
+.delivery-goal progress::-moz-progress-bar {background: #ffce78}
+@media (prefers-reduced-motion:no-preference) {
+  .delivery-goal progress::-webkit-progress-value {transition:width .2s}
+}
+
 .service-home {
   max-width: 37rem;
   margin: 0 auto;
-  padding: max(.75rem,env(safe-area-inset-top)) clamp(.9rem,4vw,1.6rem) var(--safe-bottom);
+  padding-bottom: var(--safe-bottom);
   color: var(--accent);
 }
 .service-home header {
+  background: var(--accent);
+  color: var(--cream);
+  border-radius: 0 0 1.8rem 1.8rem;
+  overflow: hidden;
+}
+.service-home .brand {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: clamp(.5rem,2svh,1.5rem) .15rem clamp(1.15rem,3.6svh,2.25rem);
+  padding: max(1rem,env(safe-area-inset-top)) 5% .35rem;
+}
+.service-home .language {color:var(--accent)}
+.feast {
+  position: relative;
+  aspect-ratio: 2.4;
+  pointer-events: none;
+}
+.feast span {
+  position: absolute;
+  aspect-ratio: 16/9;
+  background-size: cover;
+  -webkit-mask: var(--cut) center/100% 100%;
+  mask: var(--cut) center/100% 100%;
+}
+/* Use the existing 16:9 menu photos. Each silhouette is in the same 960 × 540 frame. */
+.feast .bread {
+  width: 68%; left: 20%; top: 43%;
+  transform: translate(-48%,-47%) rotate(-5deg);
+  background-image: url("./assets/adzarski-takolako_thumb.jpg");
+  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M124 357Q126 339 165 291L224 217Q253 180 304 162L373 126Q418 103 461 88L554 71Q605 62 660 70L751 58Q806 51 800 103L785 166Q756 274 609 363Q550 400 472 417Q250 481 190 410L151 405Q128 388 124 357Z'/%3E%3C/svg%3E");
+}
+.feast .stew {
+  width: 55%; left: 92%; top: 44%;
+  transform: translate(-48%,-50%) rotate(14deg);
+  background-image: url("../../../docs/menu_assets_from_telegram/production_media/adzahuri-sa-mesom_thumb.jpg");
+  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M166 245C165 132 303 31 464 30C624 28 768 122 758 240C750 309 708 409 637 459Q530 527 396 503C300 491 230 459 195 361Q167 297 166 245Z'/%3E%3C/svg%3E");
+}
+.feast .salad {
+  width: 44%; left: 35%; top: 89%;
+  transform: translate(-51%,-50%) rotate(-18deg);
+  background-image: url("../../../docs/menu_assets_from_telegram/production_media/gruzijska-salata_thumb.jpg");
+  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M131 291C115 149 293 32 493 28C710 17 842 116 840 256C847 407 658 519 450 513C280 510 143 414 131 291Z'/%3E%3C/svg%3E");
+}
+.feast .khinkali {
+  width: 82%; left: 56%; top: 29%;
+  transform-origin: 52% 62%;
+  transform: translate(-52%,-62%) rotate(22deg);
+  background-image: url("../../../docs/menu_assets_from_telegram/production_media/khinkali-terracotta.jpg");
+  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M430 249Q427 241 441 237Q443 228 463 229Q468 217 474 224Q485 220 486 232Q493 236 488 244Q491 270 504 287Q556 288 571 308L597 346Q621 383 595 408L576 427Q546 438 520 447Q467 457 423 427Q380 407 394 376L402 347Q407 327 430 310Q443 292 430 249Z'/%3E%3C/svg%3E");
+}
+.feast .khinkali:last-child {
+  width: 96%; left: 65%; top: 85%;
+  transform-origin: 33% 52%;
+  transform: translate(-33%,-52%) rotate(-24deg);
+  --cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'%3E%3Cpath d='M298 190L311 180Q318 170 330 166Q340 169 343 180Q351 177 358 187L359 233Q415 248 434 292L432 314L402 346L391 371Q357 408 287 385Q230 374 210 324Q211 296 245 269L289 230Z'/%3E%3C/svg%3E");
 }
 .service-home h1 {
   font: bold clamp(2.35rem,10.6vw,3.6rem)/1 var(--font-display);
@@ -2760,14 +2841,15 @@ input,textarea {scroll-margin-block:5rem 8rem}
 .language option {color: var(--text)}
 .destinations {
   display: grid;
-  gap: clamp(.65rem, 1.8svh, 1rem);
+  gap: clamp(.6rem, 1.6svh, 1rem);
+  padding: clamp(.85rem, 4vw, 1.6rem);
 }
 .destinations a {
   display: grid;
   grid-template-columns: auto minmax(0,1fr) auto;
   gap: clamp(.55rem,3vw,1rem);
   align-items: center;
-  min-height: clamp(6.7rem,18svh,9rem);
+  min-height: clamp(5rem,16svh,8.4rem);
   padding: clamp(.75rem,4vw,1.55rem);
   background: var(--surface-solid);
   border-radius: 1.35rem;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { bookingDate, bookingDays } from "../apps/client/src/booking.ts";
 import { t } from "../apps/client/src/i18n.ts";
 import { routeFromStartParam, routeService, routeToHash } from "../apps/client/src/route.ts";
 import { clientCopy, localizedWeightText } from "../apps/client/src/client-copy.ts";
@@ -34,7 +35,9 @@ test("the three service tabs and delivery fee are localized", async () => {
     assert.deepEqual([copy.delivery, copy.pickup, t(locale, "booking")], [delivery, pickup, booking]);
     assert.ok(screen.includes(progress), progress);
   }
-  assert.doesNotMatch(screen, /<img|family-box|Самовывоз \/ бронь стола/);
+  const [tabs, home] = screen.split("export function ServiceChoice(");
+  assert.doesNotMatch(tabs, /<img|feast|family-box|Самовывоз \/ бронь стола/);
+  assert.match(home, /className="feast" aria-hidden="true"/);
   assert.ok(screen.includes("Доставка бесплатная от"));
 });
 
@@ -75,4 +78,17 @@ test("customer screens do not render known Russian-only controls directly", asyn
 
   const directCyrillicJsx = [...source.matchAll(/>\s*([^<{\n]*[А-Яа-яЁё][^<{\n]*)\s*</g)].map((match) => match[1].trim());
   assert.deepEqual(directCyrillicJsx, [], `direct Russian JSX bypasses locale copy: ${directCyrillicJsx.join(" | ")}`);
+});
+
+test("changing guest count or refreshing availability never silently moves a booking", () => {
+  const sunday = { date: "2026-12-20", minutes: [720], hours: [12] };
+  const monday = { date: "2026-12-21", minutes: [735], hours: [] };
+  assert.equal(bookingDate("", [sunday, monday]), sunday.date);
+  for (const days of [[sunday, monday], [sunday, { ...monday, minutes: [] }], [sunday], []]) {
+    const selected = bookingDate(monday.date, days);
+    assert.equal(selected, monday.date);
+    const shown = bookingDays(days, selected);
+    assert.deepEqual(shown.find(d => d.date === selected)?.minutes, days.includes(monday) ? [735] : []);
+    assert.equal(shown.some(d => d.date === sunday.date), days.includes(sunday));
+  }
 });

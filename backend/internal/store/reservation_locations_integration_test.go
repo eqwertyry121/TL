@@ -64,6 +64,9 @@ func TestLocationClosurePersistsUntilReopened(t *testing.T) {
 	admin := bootstrapOwnerSession(t, ctx, st)
 	client := clientSession(t, ctx, st, clientTelegramID+2203)
 	now := time.Date(2026, 8, 18, 10, 0, 0, 0, time.UTC)
+	if _, err := pool.Exec(ctx, "UPDATE app_settings SET delivery_timing_enabled=true"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SetLocationDayOff(ctx, client, "podbara", true, now); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("client can close a location: %v", err)
 	}

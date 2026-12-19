@@ -714,7 +714,7 @@ func (s *Store) DeliverySlotsForLocation(ctx context.Context, sess core.Session,
 	}
 	settings.DeliverySlotMinutes, settings.DeliveryMaxOrdersPerSlot = 30, 1
 	accept := core.CanAcceptOrder(now, settings)
-	if !accept.OK {
+	if !accept.OK || !settings.DeliveryTimingEnabled {
 		return core.DeliverySlots{Timezone: settings.Timezone, Slots: []core.DeliverySlot{}}, nil
 	}
 	loc, err := time.LoadLocation(settings.Timezone)
@@ -1852,7 +1852,7 @@ func (s *Store) CalculateForMenu(ctx context.Context, sess core.Session, input [
 		if err != nil {
 			return core.Calculation{}, err
 		}
-		if settings.DeliveryTimingEnabled && s.deliveryTimingAccess(sess.TelegramUserID) {
+		if delivery.timingEnabled {
 			settings.Schedule, err = s.ScheduleForLocation(ctx, location)
 			if err != nil {
 				return core.Calculation{}, err
@@ -1890,15 +1890,15 @@ func (s *Store) CalculateForMenu(ctx context.Context, sess core.Session, input [
 	}
 	if fulfillmentType == core.FulfillmentPickup {
 		calc.DeliveryFeeMinor = 0
-	} else if settings.DeliveryTimingEnabled && s.deliveryTimingAccess(sess.TelegramUserID) {
+	} else if !s.deliveryModeAllowed(sess.TelegramUserID, settings, timing) {
+		return core.Calculation{}, core.ErrDeliveryTimingUnavailable
+	} else if settings.DeliveryTimingEnabled {
 		target, delay, err := s.resolveDeliveryTiming(ctx, timing, settings, now, location)
 		if err != nil {
 			return core.Calculation{}, err
 		}
 		calc.DeliveryTargetAt = &target
 		calc.DeliveryQueueDelayMinutes = delay
-	} else if timing.RequestedAt != nil || (timing.Mode != "" && !strings.EqualFold(timing.Mode, "ASAP")) {
-		return core.Calculation{}, core.ErrDeliveryTimingUnavailable
 	}
 	rows, err := s.pool.Query(ctx, `
 			SELECT mi.id, mi.title_ru, mi.discounted_price_minor, mi.version, mi.min_quantity
@@ -2928,6 +2928,7 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	var deliveryRequestedAt *time.Time
 	var deliveryTargetAt *time.Time
 	deliveryTimeMode := "ASAP"
+	timing := DeliveryTimingInput{Mode: input.DeliveryTimeMode, RequestedAt: input.DeliveryRequestedAt}
 	deliveryQueueDelayMinutes := 0
 	if fulfillmentType == core.FulfillmentPickup {
 		validated, err := s.validatePickupSlotTx(ctx, tx, *input.PickupAt, settings, now, pickupLocation)
@@ -2936,21 +2937,15 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 		}
 		pickupAt = &validated
 		pickupCookAtValue = pickupCookAt(pickupAt, settings)
-	} else if input.MenuLocationCode != "" || (settings.DeliveryTimingEnabled && s.deliveryTimingAccess(sess.TelegramUserID)) {
-		if !s.deliveryTimingAccess(sess.TelegramUserID) && (input.DeliveryRequestedAt != nil || strings.EqualFold(input.DeliveryTimeMode, "SCHEDULED")) {
-			return core.Order{}, core.ErrDeliveryTimingUnavailable
-		}
+	} else if !s.deliveryModeAllowed(sess.TelegramUserID, settings, timing) {
+		return core.Order{}, core.ErrDeliveryTimingUnavailable
+	} else if settings.DeliveryTimingEnabled {
 		settings.DeliverySlotMinutes, settings.DeliveryMaxOrdersPerSlot = 30, 1
-		mode, requested, target, delay, err := s.validateDeliveryTimingTx(ctx, tx, DeliveryTimingInput{Mode: input.DeliveryTimeMode, RequestedAt: input.DeliveryRequestedAt}, settings, now, menuLocation)
+		mode, requested, target, delay, err := s.validateDeliveryTimingTx(ctx, tx, timing, settings, now, menuLocation)
 		if err != nil {
 			return core.Order{}, err
 		}
 		deliveryTimeMode, deliveryRequestedAt, deliveryTargetAt, deliveryQueueDelayMinutes = mode, requested, &target, delay
-	} else {
-		if input.DeliveryRequestedAt != nil || (strings.TrimSpace(input.DeliveryTimeMode) != "" && !strings.EqualFold(input.DeliveryTimeMode, "ASAP")) {
-			return core.Order{}, core.ErrDeliveryTimingUnavailable
-		}
-		deliveryTimeMode = "ASAP"
 	}
 	var cashLocationChallengeID *uuid.UUID
 	var cashLocationVerifiedAt *time.Time
@@ -3114,6 +3109,16 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	}
 	s.attachAdditionState(&order, settings)
 	return order, nil
+}
+
+// The beta list limits explicit time requests. The restaurant's automatic
+// capacity limit, when enabled, applies to every ASAP order.
+func (s *Store) deliveryModeAllowed(userID int64, settings core.Settings, input DeliveryTimingInput) bool {
+	mode := strings.TrimSpace(input.Mode)
+	if input.RequestedAt == nil && (mode == "" || strings.EqualFold(mode, "ASAP")) {
+		return true
+	}
+	return settings.DeliveryTimingEnabled && s.deliveryTimingAccess(userID)
 }
 
 func normalizeDeliveryTiming(input DeliveryTimingInput) (string, *time.Time, error) {
