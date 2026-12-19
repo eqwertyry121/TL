@@ -34,7 +34,7 @@ paths:
         - $ref: "#/components/parameters/menuLocation"
       responses:
         "200":
-          description: Runtime settings and schedule state, including delivery_enabled. Uses weak ETag W/"runtime-<revision>-<derived-state-key>" and Cache-Control no-cache.
+          description: Runtime settings and schedule state, including delivery_enabled and location-specific enabled_payments (cash, terminal). Uses weak ETag W/"runtime-<revision>-<derived-state-key>" and Cache-Control no-cache.
           headers:
             ETag:
               schema:
@@ -409,6 +409,10 @@ paths:
               type: object
               required: [calculation_token, fulfillment_type, payment_method, terms_accepted, terms_version, locale]
               properties:
+                payment_method:
+                  type: string
+                  enum: [cash, terminal]
+                  description: Pay on receipt. Terminal availability is checked again on submit. Online payment is not accepted here.
                 pickup_at:
                   type: string
                   format: date-time
@@ -438,7 +442,7 @@ paths:
                   maxLength: 40
       responses:
         "201":
-          description: Created cash order. Request must include fulfillment_type=delivery|pickup; phone is not required. Pickup additionally requires pickup_at. All cash orders require a verified unused cash_location_challenge_id when cash location is enabled; pickup orders do not notify courier.
+          description: Created pay-on-receipt order with CASH_PENDING or TERMINAL_PENDING. Request must include fulfillment_type=delivery|pickup; phone is not required. Pickup additionally requires pickup_at. Both methods require a verified unused cash_location_challenge_id when cash location is enabled; pickup orders do not notify courier.
   /orders/{id}:
     get:
       parameters:
@@ -452,7 +456,7 @@ paths:
         - $ref: "#/components/parameters/orderId"
       responses:
         "200":
-          description: Server-side calculation for one client add-on inside an existing NEW cash order; delivery fee is not charged again.
+          description: Server-side calculation for one client add-on inside an existing NEW pay-on-receipt order; delivery fee is not charged again.
   /orders/{id}/addition:
     post:
       parameters:
@@ -460,7 +464,7 @@ paths:
         - $ref: "#/components/parameters/idempotencyKey"
       responses:
         "200":
-          description: Atomically appends one add-on to a NEW cash order with expected_version conflict protection.
+          description: Atomically appends one add-on to a NEW pay-on-receipt order with expected_version conflict protection.
   /kitchen/orders:
     get:
       responses:
@@ -530,6 +534,12 @@ paths:
       parameters:
         - $ref: "#/components/parameters/orderId"
         - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Handoff"
       responses:
         "200":
           description: Pickup order marked as DELIVERED after customer handoff. Courier is never involved.
@@ -547,6 +557,45 @@ paths:
                 type: string
         "304":
           description: Courier order list did not change for the supplied If-None-Match validator.
+  /courier/orders/{id}/contact:
+    post:
+      summary: Send a profile button to this courier or ask the customer to write first
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/orderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [profile, request]
+      responses:
+        "200":
+          description: Bot dispatch outcome only. Telegram privacy may still prevent opening the chat.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [sent, unavailable, failed, requested, username_requested, preview]
+                  bot_url:
+                    type: string
+                    format: uri
+        "403":
+          description: Requires active courier role.
+        "409":
+          description: Order is not an active delivery.
+        "429":
+          description: Limited to one request per order and action per minute.
   /courier/orders/{id}/eta:
     post:
       parameters:
@@ -575,6 +624,12 @@ paths:
       parameters:
         - $ref: "#/components/parameters/orderId"
         - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Handoff"
       responses:
         "200":
           description: Delivery order moved to DELIVERED
@@ -750,13 +805,34 @@ paths:
       responses:
         "200":
           description: Current delivery state
+  /admin/location-terminal:
+    put:
+      summary: Enable or disable the terminal for new orders in one menu
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location, enabled]
+              properties:
+                location:
+                  type: string
+                  enum: [delivery, podbara]
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: Saved terminal_enabled setting. Already placed orders keep their payment method.
   /admin/schedule:
     get:
       parameters:
         - $ref: "#/components/parameters/menuLocation"
       responses:
         "200":
-          description: Weekly restaurant schedule
+          description: Weekly restaurant schedule and terminal_enabled for the requested location.
     put:
       parameters:
         - $ref: "#/components/parameters/menuLocation"
@@ -1079,6 +1155,16 @@ components:
       type: http
       scheme: bearer
   schemas:
+    Handoff:
+      type: object
+      required: [expected_version]
+      properties:
+        expected_version:
+          type: integer
+        terminal_paid:
+          type: boolean
+          default: false
+          description: Must be true exactly for a terminal order, after the employee verifies payment on the physical device.
     DeliveryLocationSettings:
       type: object
       required: [location, enabled, fee_minor, minimum_minor, free_from_minor, dispatch_address, prep_minutes, open_time, cutoff_time]

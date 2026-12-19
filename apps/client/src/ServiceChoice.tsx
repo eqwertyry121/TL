@@ -8,14 +8,11 @@ import { Icon } from "./Icon";
 import { money } from "./money";
 import { telegram } from "./telegram";
 import type { Locale } from "./types";
-import khinkali from "../../../docs/menu_assets_from_telegram/production_media/khinkali-terracotta_thumb.jpg";
-import khachapuri from "./assets/adzarski-takolako_thumb.jpg";
-import ojakhuri from "../../../docs/menu_assets_from_telegram/production_media/adzahuri-sa-mesom_thumb.jpg";
 
 const labels = {
-  ru: ["Подбара", "Пока не принимаем заказы", "Бесплатно от", "До бесплатной доставки", "Бесплатно", "Выбрать дату и время"],
-  sr: ["Podbara", "Trenutno ne primamo porudžbine", "Besplatno od", "Do besplatne dostave", "Besplatno", "Izaberite datum i vreme"],
-  en: ["Podbara", "Not taking orders right now", "Free from", "To free delivery", "Free", "Choose a date and time"],
+  ru: ["Подбара", "Пока не принимаем заказы", "Доставка бесплатная от", "До бесплатной доставки", "Бесплатно", "Выбрать дату и время"],
+  sr: ["Podbara", "Trenutno ne primamo porudžbine", "Besplatna dostava od", "Do besplatne dostave", "Besplatno", "Izaberite datum i vreme"],
+  en: ["Podbara", "Not taking orders right now", "Free delivery from", "To free delivery", "Free", "Choose a date and time"],
 };
 
 export function services(locale: Locale) {
@@ -29,7 +26,9 @@ export function deliveryTerms(locale: Locale, runtime?: Runtime | null, showRate
   if (!showRate && (!runtime.delivery_enabled || !runtime.accepting_orders)) return text.closed;
   if (!runtime.flat_delivery_fee_minor) return text.free;
   const threshold = runtime.delivery_free_from_minor;
-  return money(runtime.flat_delivery_fee_minor) + (threshold ? " · " + text.freeFrom + " " + money(threshold) : "");
+  const offer = threshold ? text.freeFrom + " " + new Intl.NumberFormat("ru-RU").format(threshold) : "";
+  if (!showRate) return offer;
+  return money(runtime.flat_delivery_fee_minor) + (offer ? " · " + offer + " RSD" : "");
 }
 
 type LanguageProps = { locale: Locale; onLocale: (locale: Locale) => void };
@@ -48,21 +47,21 @@ export function ServiceTabs({ locale, active, runtime }: {
   const copy = clientCopy(locale);
   const text = services(locale);
   const tabs = [
-    ["delivery", copy.delivery, deliveryTerms(locale, runtime), khinkali, "delivery"],
-    ["pickup", copy.pickup, text.area + " · Temerinska 44", khachapuri, "store"],
-    ["booking", t(locale, "booking"), text.chooseTime, ojakhuri, "calendar"],
+    ["delivery", copy.delivery, deliveryTerms(locale, runtime), "delivery"],
+    ["pickup", copy.pickup, text.area + " · Temerinska 44", "store"],
+    ["booking", t(locale, "booking"), text.chooseTime, "calendar"],
   ] as const;
   return (
     <nav className={active ? "nav" : "destinations"}>
-      {tabs.map(([key, label, hint, photo, icon]) => (
+      {tabs.map(([key, label, hint, icon]) => (
         <a key={key} href={"#/" + key} aria-current={active === key ? "page" : undefined}>
           {active ? label : <>
+            <Icon className="service-symbol" name={icon} size={26}/>
             <span>
-              <Icon name={icon} size={25}/>
               <strong>{label}</strong>
               <small>{hint}</small>
             </span>
-            <img src={photo} alt="" width={480} height={270} />
+            <Icon name="chevron-right" size={20}/>
           </>}
         </a>
       ))}

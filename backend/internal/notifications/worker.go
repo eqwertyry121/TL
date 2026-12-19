@@ -1216,6 +1216,9 @@ func fulfillmentText(value string) string {
 }
 
 func paymentText(method string, total int) string {
+	if method == "terminal" {
+		return fmt.Sprintf("картой через терминал · %d RSD", total)
+	}
 	if method == "cash" {
 		return fmt.Sprintf("наличными %d RSD", total)
 	}

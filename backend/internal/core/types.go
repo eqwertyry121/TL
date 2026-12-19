@@ -43,18 +43,24 @@ const (
 type PaymentMethod string
 
 const (
-	PaymentCash   PaymentMethod = "cash"
-	PaymentCard   PaymentMethod = "card"
-	PaymentCrypto PaymentMethod = "crypto"
+	PaymentTerminal PaymentMethod = "terminal"
+	PaymentCash     PaymentMethod = "cash"
+	PaymentCard     PaymentMethod = "card"
+	PaymentCrypto   PaymentMethod = "crypto"
 )
+
+func (method PaymentMethod) OnReceipt() bool {
+	return method == PaymentCash || method == PaymentTerminal
+}
 
 type PaymentStatus string
 
 const (
-	PaymentCashPending PaymentStatus = "CASH_PENDING"
-	PaymentPaid        PaymentStatus = "PAID"
-	PaymentFailed      PaymentStatus = "FAILED"
-	PaymentRefunded    PaymentStatus = "REFUNDED"
+	PaymentTerminalPending PaymentStatus = "TERMINAL_PENDING"
+	PaymentCashPending     PaymentStatus = "CASH_PENDING"
+	PaymentPaid            PaymentStatus = "PAID"
+	PaymentFailed          PaymentStatus = "FAILED"
+	PaymentRefunded        PaymentStatus = "REFUNDED"
 )
 
 var (
@@ -69,6 +75,7 @@ var (
 	ErrActiveOrderExists           = errors.New("active order exists")
 	ErrIdempotencyConflict         = errors.New("idempotency conflict")
 	ErrCalculationExpired          = errors.New("calculation expired")
+	ErrTerminalUnavailable         = errors.New("terminal unavailable")
 	ErrPaymentNotConfirmed         = errors.New("payment not confirmed")
 	ErrTermsRequired               = errors.New("terms acceptance required")
 	ErrContactNotVerified          = errors.New("contact not verified")
@@ -147,6 +154,7 @@ type Settings struct {
 	MaxCommentLength              int           `json:"max_comment_length"`
 	CashEnabled                   bool          `json:"cash_enabled"`
 	CardEnabled                   bool          `json:"card_enabled"`
+	TerminalEnabled               bool          `json:"-"`
 	CryptoEnabled                 bool          `json:"crypto_enabled"`
 	CashLocationRequired          bool          `json:"cash_location_required"`
 	RestaurantLatitude            float64       `json:"restaurant_latitude"`

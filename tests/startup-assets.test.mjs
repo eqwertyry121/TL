@@ -208,7 +208,9 @@ test("client legal pages stay available without Telegram authentication", () => 
     assertIncludes(legalSource, `route.name === "${route}"`);
   }
   assertIncludes(legalSource, "Telegram initData is verified by the server and is not written to application logs.");
-  assertIncludes(legalSource, "Kartična porudžbina smatra se plaćenom samo posle potvrde pružaoca platnih usluga.");
+  assertIncludes(legalSource, "karticom na POS terminalu");
+  assertIncludes(legalSource, "картой через терминал");
+  assertIncludes(legalSource, "by card using the terminal");
 });
 
 test("booking goes directly to Podbara with the configured range and no restaurant selector", () => {

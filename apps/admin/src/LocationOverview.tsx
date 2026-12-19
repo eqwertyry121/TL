@@ -6,11 +6,12 @@ import type { AdminApi } from "./api";
 
 
 type Hours = { schedule: ScheduleDay[]; manually_closed?: boolean };
-type Channel = "delivery" | "pickup" | "booking";
+type Channel = "delivery" | "pickup" | "booking" | "terminal";
 const channels = [
   ["delivery", "Приём заказов"],
   ["pickup", "Самовывоз"],
   ["booking", "Бронь"],
+  ["terminal", "Оплата картой"],
 ] as const;
 type ChannelSettings = Partial<Record<Channel, boolean>>;
 
@@ -48,7 +49,9 @@ export function LocationOverview({
       async (signal) => {
         const result = await Promise.allSettled([
           withAuth((token) => api.schedule(token, code)).then((value) => {
-            if (!signal.aborted) setHours(value);
+            if (signal.aborted) return;
+            setHours(value);
+            patchServices({terminal: value.terminal_enabled});
           }),
           delivery ? withAuth((token) => api.deliveryLocation(token, code)).then(({ enabled }) => {
             if (!signal.aborted) patchServices({ delivery: enabled });
@@ -76,7 +79,10 @@ export function LocationOverview({
     setBusy(true);
     setNotice("");
     try {
-      if (channel === "delivery") {
+      if (channel === "terminal") {
+        const result = await withAuth((token) => api.setTerminal(token, code, enabled));
+        patchServices({terminal:result.terminal_enabled});
+      } else if (channel === "delivery") {
         const result = await withAuth((token) => api.setLocationDeliveryEnabled(token, code, enabled));
         patchServices({ delivery: result.enabled });
       } else {
@@ -88,7 +94,7 @@ export function LocationOverview({
         patchServices({ [channel]: channel === "pickup" ? point.pickup_open : point.is_open });
       }
     } catch {
-      setNotice("Не удалось изменить приём. Попробуйте ещё раз.");
+      setNotice("Не удалось сохранить. Попробуйте ещё раз.");
     } finally {
       setBusy(false);
     }
@@ -163,7 +169,7 @@ export function LocationOverview({
             </button>}
           </div>
           <div className="location-channels" aria-label={`Приём · ${name}`}>
-            {channels.filter(([channel]) => (channel === "delivery") === delivery).map(([channel, label]) => {
+            {channels.filter(([channel]) => channel === "terminal" || (channel === "delivery") === delivery).map(([channel, label]) => {
               const enabled = services[channel];
               return (
                 <button

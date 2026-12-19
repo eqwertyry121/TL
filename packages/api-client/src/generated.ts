@@ -1,8 +1,16 @@
 export type Role = "CLIENT" | "KITCHEN" | "COURIER" | "ADMIN";
 export type FulfillmentStatus = "NEW" | "OUT_FOR_DELIVERY" | "READY_FOR_PICKUP" | "DELIVERED" | "CANCELLED";
 export type FulfillmentType = "delivery" | "pickup";
-export type PaymentMethod = "cash" | "card" | "crypto";
-export type PaymentStatus = "CASH_PENDING" | "PAID" | "FAILED" | "REFUNDED";
+export type PaymentMethod = "cash" | "terminal" | "card" | "crypto";
+export type PaymentStatus = "CASH_PENDING" | "TERMINAL_PENDING" | "PAID" | "FAILED" | "REFUNDED";
+export interface Handoff {
+  expected_version: number;
+  terminal_paid?: boolean;
+}
+export interface CourierContact {
+  status: "sent" | "unavailable" | "failed" | "requested" | "username_requested" | "preview";
+  bot_url?: string;
+}
 export type DeliveryTimeMode = "ASAP" | "SCHEDULED";
 
 export interface VersionInfo {

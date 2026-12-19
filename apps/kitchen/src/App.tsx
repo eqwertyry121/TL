@@ -224,19 +224,20 @@ export function App() {
   }
 
   async function markPickupCollected(order: Order) {
-    const cash = order.payment_method === "cash" && order.payment_status !== "PAID";
+    const terminal = order.payment_method === "terminal";
+    const collect = terminal || (order.payment_method === "cash" && order.payment_status !== "PAID");
     if (actionLock.current) return;
     actionLock.current = true;
     const confirmed = await askConfirm({
-      title: `Заказ #${order.public_number} забран?`,
-      confirmLabel: cash ? "Забран и оплачен" : "Забран",
+      title: collect ? `Заказ #${order.public_number} · ${money(order.total_minor)}\n${terminal ? "Терминал подтвердил оплату?" : "Наличные получены?"}` : `Заказ #${order.public_number} забран?`,
+      confirmLabel: collect ? "Забран и оплачен" : "Забран",
     });
     if (!confirmed) { actionLock.current = false; return; }
     markSeen(order);
     setBusy(order.id);
     setActionError("");
     try {
-      await withAuth((authToken) => api.markPickupCollected(authToken, order.id, `picked-up-${order.id}-${order.version}`, order.version));
+      await withAuth((authToken) => api.markPickupCollected(authToken, order.id, `picked-up-${order.id}-${order.version}`, order.version, terminal));
       ++revision.current;
       setOrders((current) => current.filter((entry) => entry.id !== order.id));
     } catch (err) {
@@ -370,7 +371,7 @@ function KitchenOrderCard({
             void onPrimary(order);
           }}
         >
-          <Check size={20} /> {pickupReady ? (order.payment_method === "cash" && order.payment_status !== "PAID" ? "ЗАБРАН И ОПЛАЧЕН" : "ЗАБРАН") : pickup ? "ГОТОВ К САМОВЫВОЗУ" : "ЗАКАЗ ГОТОВ"}
+          <Check size={20} /> {pickupReady ? ((order.payment_method === "cash" || order.payment_method === "terminal") && order.payment_status !== "PAID" ? "ЗАБРАН И ОПЛАЧЕН" : "ЗАБРАН") : pickup ? "ГОТОВ К САМОВЫВОЗУ" : "ЗАКАЗ ГОТОВ"}
         </button>
       </div>
     </article>
@@ -543,6 +544,7 @@ function CustomerBadge({ order }: { order: Order }) {
 }
 
 function compactPaymentText(order: Order): string {
+  if (order.payment_method === "terminal") return "Картой · терминал";
   if (order.payment_method === "cash") return "Наличные";
   if (order.payment_method === "card") return "Карта";
   if (order.payment_method === "crypto") return "Crypto";

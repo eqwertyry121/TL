@@ -158,7 +158,7 @@ export interface CreateOrderInput {
   pickup_at?: string;
   delivery_time_mode?: DeliveryTimeMode;
   delivery_requested_at?: string;
-  payment_method: Extract<PaymentMethod, "cash" | "crypto">;
+  payment_method: Extract<PaymentMethod, "cash" | "terminal" | "crypto">;
   terms_accepted: boolean;
   terms_version: string;
   locale: Locale;

@@ -247,7 +247,7 @@ function SimpleTable({ title, rows }: { title: string; rows: string[][] }) {
 function paymentBreakdownRows(rows: AnalyticsBreakdown[]): AnalyticsBreakdown[] {
   const empty = (key: string): AnalyticsBreakdown => ({ key, count: 0, delivered_count: 0, paid_count: 0, cancelled_count: 0, revenue_minor: 0 });
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  const orderedKeys = ["cash", "card", ...rows.map((row) => row.key).filter((key) => key !== "cash" && key !== "card")];
+  const orderedKeys = ["cash", "terminal", ...rows.map((row) => row.key)];
   return [...new Set(orderedKeys)].map((key) => ({ ...empty(key), ...(byKey.get(key) || {}) }));
 }
 
@@ -264,6 +264,7 @@ function productMetricLabel(key: string): string {
 }
 
 function paymentMethodLabel(method: string): string {
+  if (method === "terminal") return "Картой через терминал";
   if (method === "cash") return "Наличные";
   if (method === "card") return "Карта";
   if (method === "crypto") return "Crypto";

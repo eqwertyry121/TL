@@ -1809,7 +1809,7 @@ function OrderDetailPanel({
             <strong>{pickupDateTime(order.pickup_at)}</strong>
           </div>
         )}
-        {order.payment_method === "cash" && (
+        {(order.payment_method === "cash" || order.payment_method === "terminal") && (
           <>
             <div className="detail-row">
               <span>Геолокация</span>
@@ -1862,14 +1862,13 @@ function OrderDetailPanel({
         <OrderTimeRow label="Начали готовить" value={order.kitchen_started_at} />
         {!deliveryOrder && <OrderTimeRow label="Готовить к" value={order.pickup_cook_at} />}
         {!deliveryOrder && <OrderTimeRow label="Клиент заберёт" value={order.pickup_at} />}
-        {deliveryOrder && order.delivery_time_mode && <div className="order-time-row"><span>Режим времени</span><strong>{order.delivery_time_mode === "SCHEDULED" ? "Ко времени" : "Как можно скорее"}</strong></div>}
+        {deliveryOrder && order.delivery_time_mode && <div className="detail-row"><span>Режим времени</span><strong>{order.delivery_time_mode === "SCHEDULED" ? "Ко времени" : "Как можно скорее"}</strong></div>}
         {deliveryOrder && <OrderTimeRow label="Выбрал клиент" value={order.delivery_requested_at} />}
-        {deliveryOrder && <OrderTimeRow label="План backend" value={order.delivery_target_at} />}
-        {deliveryOrder && Boolean(order.delivery_queue_delay_minutes) && <div className="order-time-row"><span>Очередь при заказе</span><strong>+{order.delivery_queue_delay_minutes} мин</strong></div>}
+        {deliveryOrder && Boolean(order.delivery_queue_delay_minutes) && <div className="detail-row"><span>Очередь при заказе</span><strong>+{order.delivery_queue_delay_minutes} мин</strong></div>}
         {deliveryOrder && <OrderTimeRow label="Оценка кухни" value={order.estimated_ready_at} />}
         {deliveryOrder && <OrderTimeRow label="Оценка обновлена" value={order.estimated_ready_updated_at} />}
-        {deliveryOrder && order.estimated_ready_by && <div className="order-time-row"><span>Изменил ETA</span><strong>{order.estimated_ready_by}</strong></div>}
-        {deliveryOrder && order.ready_at && order.delivery_target_at && <div className="order-time-row"><span>Отклонение от плана</span><strong>{Math.round((new Date(order.ready_at).getTime() - new Date(order.delivery_target_at).getTime()) / 60000)} мин</strong></div>}
+        {deliveryOrder && order.estimated_ready_by && <div className="detail-row"><span>Изменил ETA</span><strong>{order.estimated_ready_by}</strong></div>}
+        {deliveryOrder && order.ready_at && order.delivery_target_at && <div className="detail-row"><span>Отклонение от плана</span><strong>{Math.round((new Date(order.ready_at).getTime() - new Date(order.delivery_target_at).getTime()) / 60000)} мин</strong></div>}
         <OrderTimeRow label={deliveryOrder ? "Передан курьеру" : "Готов к самовывозу"} value={order.ready_at} />
         {deliveryOrder && <OrderTimeRow label="Курьер начал доставку" value={order.courier_started_at} />}
         <OrderTimeRow label={deliveryOrder ? "Доставлен" : "Выдан"} value={order.delivered_at} />
@@ -2539,6 +2538,7 @@ function orderClientLabel(order: OrderSummary): string {
 }
 
 function adminPaymentText(order: OrderSummary): string {
+  if (order.payment_method === "terminal") return order.payment_status === "PAID" ? "Картой · оплачено" : "Картой при получении";
   if (order.payment_method === "crypto") return order.payment_status === "PAID" ? "Crypto TEST · PAID" : "Crypto TEST";
   if (order.payment_method === "card") return order.payment_status === "PAID" ? "Карта · PAID" : "Карта";
   if (order.fulfillment_type === "pickup") return order.payment_status === "PAID" ? "Наличные при самовывозе · PAID" : "Наличные при самовывозе";
@@ -2546,6 +2546,7 @@ function adminPaymentText(order: OrderSummary): string {
 }
 
 function adminPaymentMethodText(method: OrderSummary["payment_method"], fulfillmentType: OrderSummary["fulfillment_type"]): string {
+  if (method === "terminal") return fulfillmentType === "pickup" ? "Картой при самовывозе" : "Картой курьеру";
   if (method === "card") return "Банковская карта";
   if (method === "crypto") return "Crypto TEST";
   return fulfillmentType === "pickup" ? "Наличные при самовывозе" : "Наличные курьеру";
@@ -2554,6 +2555,7 @@ function adminPaymentMethodText(method: OrderSummary["payment_method"], fulfillm
 function adminPaymentStatusText(status: OrderSummary["payment_status"]): string {
   const labels: Record<OrderSummary["payment_status"], string> = {
     CASH_PENDING: "Ожидаются наличные",
+    TERMINAL_PENDING: "Ожидается оплата через терминал",
     PAID: "Оплачено",
     FAILED: "Не оплачено",
     REFUNDED: "Возвращено",

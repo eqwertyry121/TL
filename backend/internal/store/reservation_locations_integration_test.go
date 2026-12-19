@@ -335,7 +335,7 @@ func TestPodbaraOnlyKeepsRetiredOrdersFulfillable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done, err := st.MarkPickupCollected(ctx, kitchen, ready.ID, "legacy-done", "legacy-done", ready.Version)
+	done, err := st.MarkPickupCollected(ctx, kitchen, ready.ID, "legacy-done", "legacy-done", ready.Version, false)
 	if err != nil || done.FulfillmentStatus != core.StatusDelivered || done.MenuLocationCode != "telep" || done.TotalMinor != accepted.TotalMinor || done.PickupAddress != accepted.PickupAddress {
 		t.Fatalf("legacy pickup history changed: %v", err)
 	}

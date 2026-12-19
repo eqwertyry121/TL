@@ -235,7 +235,7 @@ func TestDeliveryMenuAndFreeThreshold(t *testing.T) {
 	if err != nil || len(orders) != 1 || orders[0].DispatchAddress != policy.DispatchAddress || orders[0].TotalMinor != 3000 {
 		t.Fatalf("courier order: %v count %d", err, len(orders))
 	}
-	finished, err := st.MarkDelivered(ctx, courier, order.ID, "delivery-done-key", "done-hash", orders[0].Version)
+	finished, err := st.MarkDelivered(ctx, courier, order.ID, "delivery-done-key", "done-hash", orders[0].Version, false)
 	if err != nil || finished.TotalMinor != 3000 || finished.FulfillmentStatus != core.StatusDelivered {
 		t.Fatalf("delivered: %v, status %s", err, finished.FulfillmentStatus)
 	}

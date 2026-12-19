@@ -131,7 +131,7 @@ func TestPersistentCityVerificationPolicy(t *testing.T) {
 			if err := st.VerifyTelegramContact(ctx, clientTelegramID, clientTelegramID, "+38160111222"); err != nil {
 				t.Fatal(err)
 			}
-			now := time.Now().UTC()
+			now := deliveryTestMorning()
 			calc, err := st.Calculate(ctx, sess, []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, now)
 			if err != nil {
 				t.Fatal(err)

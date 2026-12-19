@@ -231,7 +231,8 @@ export interface AdminApi {
   fulfillmentHealth(token: string): Promise<{ locations: FulfillmentHealth[] }>;
   deliveryLocation(token: string, code: MenuLocationCode): Promise<DeliveryLocationSettings>;
   updateDeliveryLocation(token: string, input: DeliveryLocationSettings): Promise<DeliveryLocationSettings>;
-  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[]; manually_closed?: boolean }>;
+  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[]; manually_closed?: boolean; terminal_enabled?: boolean }>;
+  setTerminal(token: string, location: MenuLocationCode, enabled: boolean): Promise<{ terminal_enabled: boolean }>;
   setLocationDayOff(token: string, location: MenuLocationCode, closed: boolean): Promise<{ manually_closed: boolean }>;
   setLocationDeliveryEnabled(token: string, location: MenuLocationCode, enabled: boolean): Promise<{ enabled: boolean }>;
   updateSchedule(token: string, schedule: ScheduleDay[], location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
@@ -401,6 +402,7 @@ function realApi(baseURL: string, appEnv: string): AdminApi {
     deliveryLocation: (token, code) => get(`${baseURL}/api/v1/admin/delivery-location?location=${code}`, token),
     updateDeliveryLocation: (token, input) => put(`${baseURL}/api/v1/admin/delivery-location`, input, token),
     schedule: (token, location = "podbara") => get(`${baseURL}/api/v1/admin/schedule?location=${location}`, token),
+    setTerminal: (token, location, enabled) => put(`${baseURL}/api/v1/admin/location-terminal`, { location, enabled }, token),
     setLocationDayOff: (token, location, closed) => put(`${baseURL}/api/v1/admin/location-day-off`, { location, closed }, token),
     setLocationDeliveryEnabled: (token, location, enabled) => put(`${baseURL}/api/v1/admin/location-delivery-enabled`, { location, enabled }, token),
     updateSchedule: (token, schedule, location = "podbara") => put(`${baseURL}/api/v1/admin/schedule?location=${location}`, { schedule }, token),
@@ -664,7 +666,12 @@ function demoApi(): AdminApi {
     },
     async schedule(_token, location = "podbara") {
       return { schedule: location === "podbara" ? loadDemoPodbaraSchedule() : loadSettings().schedule || defaultSchedule(),
+        terminal_enabled: localStorage.getItem("tk-admin-terminal-" + location) === "true",
         manually_closed: localStorage.getItem("tk-admin-closed-" + location) === "true" };
+    },
+    async setTerminal(_token, location, enabled) {
+      localStorage.setItem("tk-admin-terminal-" + location, String(enabled));
+      return {terminal_enabled:enabled};
     },
     async setLocationDayOff(_token, location, closed) {
       localStorage.setItem("tk-admin-closed-" + location, String(closed));
@@ -851,6 +858,7 @@ function unconfiguredApi(): AdminApi {
     deliveryLocation: fail,
     updateDeliveryLocation: fail,
     schedule: fail,
+    setTerminal: fail,
     setLocationDayOff: fail,
     setLocationDeliveryEnabled: fail,
     updateSchedule: fail,

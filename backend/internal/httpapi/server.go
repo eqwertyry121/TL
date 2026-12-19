@@ -233,6 +233,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/courier/orders/{id}/start", s.startCourierDelivery)
 			r.Post("/courier/orders/{id}/delivery/reset", s.resetCourierDelivery)
 			r.Post("/courier/orders/{id}/eta", s.courierETA)
+			r.Post("/courier/orders/{id}/contact", s.courierContact)
 			r.Post("/courier/orders/{id}/delivered", s.markDelivered)
 
 			r.Get("/admin/orders", s.adminOrders)
@@ -271,6 +272,7 @@ func (s *Server) Routes() http.Handler {
 			r.Put("/admin/settings", s.adminUpdateSettings)
 			r.Put("/admin/settings/manual-day-off", s.setManualDayOff)
 			r.Put("/admin/location-day-off", s.adminLocationDayOff)
+			r.Put("/admin/location-terminal", s.adminLocationTerminal)
 			r.Put("/admin/location-delivery-enabled", s.adminLocationDeliveryEnabled)
 			r.Get("/admin/schedule", s.adminSchedule)
 			r.Get("/admin/delivery-location", s.adminDeliveryLocation)
@@ -416,6 +418,9 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 	payments := []string{}
 	if settings.CashEnabled {
 		payments = append(payments, "cash")
+	}
+	if settings.TerminalEnabled {
+		payments = append(payments, string(core.PaymentTerminal))
 	}
 	if settings.CardEnabled {
 		payments = append(payments, "card")
@@ -1902,7 +1907,8 @@ func (s *Server) markPickupCollected(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ExpectedVersion int `json:"expected_version"`
+		ExpectedVersion int  `json:"expected_version"`
+		TerminalPaid    bool `json:"terminal_paid"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		writeError(w, err)
@@ -1912,7 +1918,7 @@ func (s *Server) markPickupCollected(w http.ResponseWriter, r *http.Request) {
 		writeError(w, core.ErrInvalidInput)
 		return
 	}
-	order, err := s.store.MarkPickupCollected(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion)
+	order, err := s.store.MarkPickupCollected(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion, req.TerminalPaid)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1932,7 +1938,8 @@ func (s *Server) markDelivered(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ExpectedVersion int `json:"expected_version"`
+		ExpectedVersion int  `json:"expected_version"`
+		TerminalPaid    bool `json:"terminal_paid"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		writeError(w, err)
@@ -1942,7 +1949,7 @@ func (s *Server) markDelivered(w http.ResponseWriter, r *http.Request) {
 		writeError(w, core.ErrInvalidInput)
 		return
 	}
-	order, err := s.store.MarkDelivered(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion)
+	order, err := s.store.MarkDelivered(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion, req.TerminalPaid)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2053,12 +2060,29 @@ func (s *Server) adminSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	closed, err := s.store.LocationManuallyClosed(r.Context(), location)
+	closed, terminal, err := s.store.LocationSwitches(r.Context(), location)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedule": days, "manually_closed": closed, "closed_today": closed})
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": days, "terminal_enabled": terminal, "manually_closed": closed, "closed_today": closed})
+}
+
+func (s *Server) adminLocationTerminal(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Location string `json:"location"`
+		Enabled  *bool  `json:"enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Enabled == nil {
+		writeError(w, core.ErrInvalidInput)
+		return
+	}
+	if err := s.store.SetTerminalEnabled(r.Context(), mustSession(r), req.Location, *req.Enabled); err != nil {
+		writeError(w, err)
+		return
+	}
+	s.invalidatePublicCache()
+	writeJSON(w, http.StatusOK, map[string]bool{"terminal_enabled": *req.Enabled})
 }
 
 func (s *Server) adminLocationDayOff(w http.ResponseWriter, r *http.Request) {
@@ -2962,6 +2986,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status, code, messageKey = http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency_conflict"
 	case errors.Is(err, core.ErrCalculationExpired):
 		status, code, messageKey = http.StatusConflict, "CALCULATION_EXPIRED", "calculation_expired"
+	case errors.Is(err, core.ErrTerminalUnavailable):
+		status, code, messageKey = http.StatusConflict, "TERMINAL_UNAVAILABLE", "terminal_unavailable"
 	case errors.Is(err, core.ErrPaymentNotConfirmed):
 		status, code, messageKey = http.StatusConflict, "PAYMENT_NOT_CONFIRMED", "payment_not_confirmed"
 	case errors.Is(err, core.ErrTermsRequired):

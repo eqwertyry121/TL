@@ -34,10 +34,8 @@ test("the three service tabs and delivery fee are localized", async () => {
     assert.deepEqual([copy.delivery, copy.pickup, t(locale, "booking")], [delivery, pickup, booking]);
     assert.ok(screen.includes(progress), progress);
   }
-  for (const slug of ["khinkali-terracotta", "adzarski-takolako", "adzahuri-sa-mesom"]) {
-    assert.ok(screen.includes(slug + "_thumb.jpg"), slug);
-  }
-  assert.doesNotMatch(screen, /family-box|Самовывоз \/ бронь стола/);
+  assert.doesNotMatch(screen, /<img|family-box|Самовывоз \/ бронь стола/);
+  assert.ok(screen.includes("Доставка бесплатная от"));
 });
 
 test("service links open the right menu and preserve context on detail screens", () => {

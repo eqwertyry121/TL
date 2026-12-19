@@ -157,7 +157,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   const [deliverySlots, setDeliverySlots] = useState<DeliverySlots | null>(null);
   const [slotError, setSlotError] = useState("");
   const [slotRetry, setSlotRetry] = useState(0);
-  const [paymentMethod, setPaymentMethod] = useState<Extract<PaymentMethod, "cash" | "crypto">>("cash");
+  const [paymentMethod, setPaymentMethod] = useState<CheckoutMethod>("cash");
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationFallback, setLocationFallback] = useState<CityLocationFailure | null>(null);
   const [locationBotRequested, setLocationBotRequested] = useState(false);
@@ -360,8 +360,13 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   }, [data.runtime]);
 
   useEffect(() => {
-    if (!paymentMethods.includes(paymentMethod)) setPaymentMethod(paymentMethods[0] || "cash");
-  }, [paymentMethod, paymentMethods]);
+    if (paymentMethods.includes(paymentMethod)) return;
+    if (paymentMethod === "terminal") {
+      setTermsAccepted(false);
+      setError(errorText({code:"TERMINAL_UNAVAILABLE"}, locale));
+    }
+    setPaymentMethod(paymentMethods[0] || "cash");
+  }, [paymentMethod, paymentMethods, locale]);
 
   useEffect(() => {
     setSlotError("");
@@ -442,7 +447,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
 
   useEffect(() => {
     if (
-      !token || !inCart || paymentMethod !== "cash" || !cashLocationRequired ||
+      !token || !inCart || paymentMethod === "crypto" || !cashLocationRequired ||
       !calculation || cashLocation || persistentCityEnabled
     ) return;
     let stopped = false;
@@ -836,7 +841,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   }
 
   async function submitOrder() {
-    if (!token || submitting || submitLock.current || !calculation || !checkoutOpen || calculation.delivery_fee_minor !== quotedFee || cartLines.length !== availableCartLines.length) return;
+    if (!token || submitting || submitLock.current || !paymentMethods.includes(paymentMethod) || !calculation || !checkoutOpen || calculation.delivery_fee_minor !== quotedFee || cartLines.length !== availableCartLines.length) return;
     if (activeOrder && !allowConcurrentDevOrders) {
       setError(activeOrderExistsText(locale));
       replaceRoute({ name: "order", id: activeOrder.id });
@@ -864,7 +869,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
     setError("");
     try {
       const calc = calculation;
-      if (paymentMethod === "cash" && cashLocationRequired && !savedCityVerified && cashLocation?.status !== "VERIFIED") {
+      if (paymentMethod !== "crypto" && cashLocationRequired && !savedCityVerified && cashLocation?.status !== "VERIFIED") {
         setError(checkoutCopy(locale).cashLocationRequired);
         return;
       }
@@ -893,7 +898,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
           delivery_time_mode: deliverySelected ? "ASAP" : undefined,
 
           payment_method: paymentMethod,
-          cash_location_challenge_id: paymentMethod === "cash" ? cashLocation?.id : undefined,
+          cash_location_challenge_id: paymentMethod !== "crypto" ? cashLocation?.id : undefined,
           terms_accepted: termsAccepted,
           terms_version: termsVersion,
           locale,
@@ -914,6 +919,9 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
     } catch (err) {
       setError(errorText(err, locale));
       const code = typeof err === "object" && err && "code" in err ? String((err as { code: unknown }).code) : "";
+      if (code === "TERMINAL_UNAVAILABLE") {
+        setData(current => current.runtime ? {...current, runtime: {...current.runtime, enabled_payments: current.runtime.enabled_payments.filter(method => method !== "terminal")}} : current);
+      }
       if (["CALCULATION_EXPIRED","ITEM_UNAVAILABLE","INVALID_QUANTITY","PRICE_CHANGED","MENU_CHANGED"].includes(code)){
         setCalculation(null); clearCheckoutProgress(location.code);
         await refreshMenu().catch(()=>undefined);
@@ -1117,6 +1125,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
         {previewOnly ? <button className="secondary full" onClick={onChoose}>{ui.back}</button> : cartLines.length > 0 && !token ? accountPrompt :
         activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock order={activeOrder} locale={locale} /> : !!cartLines.length && cartLines.length === availableCartLines.length && <Checkout
         lines={availableCartLines}
+        missingUsername={delivery && !!data.session && !data.session.username}
         draft={draft}
         calculation={calculation}
         subtotal={subtotal}
@@ -1410,7 +1419,7 @@ function Shell({
           </button>
           <div className="header-actions">
             <Language locale={locale} onLocale={onLocale}/>
-            <a href="#/orders" aria-label={t(locale, "orders")}><Icon name="receipt" size={21}/></a>
+            {!delivery && <a href="#/orders" aria-label={t(locale, "orders")}><Icon name="receipt" size={21}/></a>}
             {route.name !== "booking" && <a href="#/cart" aria-label={t(locale, "cart")}>
               <Icon name="cart" size={21}/>
               {cartQuantity > 0 && <small>{cartQuantity}</small>}
@@ -1886,6 +1895,7 @@ function ActiveOrderLock({ order, locale, compact = false }: { order: OrderSumma
 
 function Checkout({
   lines,
+  missingUsername,
   draft,
   calculation,
   subtotal,
@@ -1925,6 +1935,7 @@ function Checkout({
   onSubmit,
 }: {
   lines: CartLine[];
+  missingUsername: boolean;
   draft: CheckoutDraft;
   calculation: Calculation | null;
   subtotal: number;
@@ -1942,8 +1953,8 @@ function Checkout({
   pickupAddress: string;
   pickupMap: string;
   pickupEnabled: boolean;
-  paymentMethod: Extract<PaymentMethod, "cash" | "crypto">;
-  paymentMethods: Array<Extract<PaymentMethod, "cash" | "crypto">>;
+  paymentMethod: CheckoutMethod;
+  paymentMethods: Array<CheckoutMethod>;
   cashLocation: CashLocationChallenge | null;
   cashLocationRequired: boolean;
   persistentCityEnabled: boolean;
@@ -1956,7 +1967,7 @@ function Checkout({
   locationLoading: boolean;
   submitting: boolean;
   onDraft: (patch: Partial<CheckoutDraft>) => void;
-  onPaymentMethod: (method: Extract<PaymentMethod, "cash" | "crypto">) => void;
+  onPaymentMethod: (method: CheckoutMethod) => void;
   onTermsAccepted: (accepted: boolean) => void;
   onConfirmCashLocation: () => Promise<void>;
   onCalculate: () => Promise<Calculation | null>;
@@ -1976,7 +1987,7 @@ function Checkout({
   }, [signature,attempt,checkoutOpen,deliveryEnabled,pickupEnabled,fulfillmentType,calculation]);
 
   const deliverySelected = fulfillmentType === "delivery";
-  const locationRequired = paymentMethod === "cash" && cashLocationRequired;
+  const locationRequired = paymentMethod !== "crypto" && cashLocationRequired;
   const locationVerified = !locationRequired || cashLocation?.status === "VERIFIED";
   const [permissionHelpStarted, setPermissionHelpStarted] = useState(false);
   useEffect(() => {
@@ -2078,16 +2089,21 @@ function Checkout({
             </> : <div role="status">{pickupSlots ? copy.noPickupSlots : copy.loadingPickupSlots}</div>)}
           </section>
         )}
-        <details className="order-comment" open={draft.comment ? true : undefined}>
-          <summary>{t(locale,"comment")}</summary>
-          <textarea value={draft.comment} aria-label={t(locale,"comment")} maxLength={300} placeholder={copy.commentPlaceholder} onChange={event=>onDraft({comment:event.target.value})}/>
+        {missingUsername && <small>{locale==="ru"?"Чтобы курьер мог написать вам напрямую, добавьте @username в настройках Telegram и заново откройте приложение.":locale==="sr"?"Za direktnu poruku dostavljača, dodajte @username u Telegramu i ponovo otvorite aplikaciju.":"To let the courier message you directly, set a Telegram @username and reopen the app."}</small>}
+        <label className="order-comment">
+          <strong>{t(locale,"comment")}</strong>
+          <textarea rows={2} value={draft.comment} aria-label={t(locale,"comment")} maxLength={300} placeholder={copy.commentPlaceholder} onChange={event=>onDraft({comment:event.target.value})}/>
           <small>{locale==="ru"?"При аллергии уточните состав у ресторана.":locale==="sr"?"Ako imate alergiju, proverite sastav sa restoranom.":"For allergies, confirm ingredients with the restaurant."}</small>
-        </details>
+        </label>
       </div>
       <section className="checkout-section checkout-confirm-section">
         <div className="pay-row"><strong>{copy.paymentTitle}</strong>
           {paymentMethods.length===1 ? <span>{paymentMethodTitle(paymentMethods[0],locale)}</span> :
-           paymentMethods.length ? <div className="payment-selector"><div>{paymentMethods.map(method=><button key={method} className={method===paymentMethod?"active":""} onClick={()=>onPaymentMethod(method)}>{paymentMethodTitle(method,locale)}</button>)}</div></div> :
+           paymentMethods.length ? <div className="payment-selector" role="group" aria-label={copy.paymentTitle}>
+             {paymentMethods.map(method => <button type="button" key={method} aria-pressed={method === paymentMethod} disabled={submitting} onClick={() => onPaymentMethod(method)}>
+               {paymentMethodTitle(method, locale)}
+             </button>)}
+           </div> :
            <span className="danger-text">{locale==="ru"?"Оплата недоступна":locale==="sr"?"Plaćanje nije dostupno":"Payment unavailable"}</span>}
         </div>
         {paymentMethod==="crypto" && <p>{copy.cryptoNotice}</p>}
@@ -2209,13 +2225,13 @@ function checkoutCopy(locale: Locale) {
       placeCryptoTestOrder: "ОПЛАТИТЬ TEST CRYPTO",
       addressPartEntrance: "подъезд",
       cashTitle: "Наличными",
-      cashLocationRequired: "Для оплаты наличными подтвердите местоположение",
+      cashLocationRequired: "Подтвердите местоположение",
       locationVerifiedTitle: "Местоположение подтверждено",
       locationPendingTitle: "Ожидаем геолокацию",
       locationRejectedTitle: "Местоположение не подтверждено",
       locationExpiredTitle: "Проверка истекла",
       locationDefaultTitle: "Проверим зону доставки",
-      locationVerifiedText: "Для cash всё готово",
+      locationVerifiedText: "Местоположение подтверждено",
       locationDistance: (distance: string) => ` · ${distance} от ресторана`,
       locationPendingText: "Открылся бот? Нажмите там кнопку геолокации. Если кнопки нет — отправьте /share.",
       locationExpiredText: "Повторите проверку перед оформлением заказа.",
@@ -2252,13 +2268,13 @@ function checkoutCopy(locale: Locale) {
       placeCryptoTestOrder: "PLATI TEST CRYPTO",
       addressPartEntrance: "ulaz",
       cashTitle: "Gotovina",
-      cashLocationRequired: "Za plaćanje gotovinom potvrdite lokaciju",
+      cashLocationRequired: "Potvrdite lokaciju",
       locationVerifiedTitle: "Lokacija je potvrđena",
       locationPendingTitle: "Čekamo geolokaciju",
       locationRejectedTitle: "Lokacija nije potvrđena",
       locationExpiredTitle: "Provera je istekla",
       locationDefaultTitle: "Provera zone dostave",
-      locationVerifiedText: "Za gotovinu je sve spremno",
+      locationVerifiedText: "Lokacija je potvrđena",
       locationDistance: (distance: string) => ` · ${distance} od restorana`,
       locationPendingText: "Bot se otvorio? Pritisnite tamo dugme za geolokaciju. Ako dugmeta nema, pošaljite /share.",
       locationExpiredText: "Ponovite proveru pre slanja porudžbine.",
@@ -2295,13 +2311,13 @@ function checkoutCopy(locale: Locale) {
       placeCryptoTestOrder: "PAY TEST CRYPTO",
       addressPartEntrance: "entrance",
       cashTitle: "Cash",
-      cashLocationRequired: "Confirm your location for cash payment",
+      cashLocationRequired: "Confirm your location",
       locationVerifiedTitle: "Location confirmed",
       locationPendingTitle: "Waiting for geolocation",
       locationRejectedTitle: "Location not confirmed",
       locationExpiredTitle: "Verification expired",
       locationDefaultTitle: "Check delivery area",
-      locationVerifiedText: "Cash payment is ready",
+      locationVerifiedText: "Location confirmed",
       locationDistance: (distance: string) => ` · ${distance} from the restaurant`,
       locationPendingText: "Bot opened? Press the geolocation button there. If there is no button, send /share.",
       locationExpiredText: "Repeat verification before placing the order.",
@@ -2381,9 +2397,9 @@ function cashLocationText(challenge: CashLocationChallenge | null, radiusMeters:
   if (challenge?.rejection_reason === "LOCATION_INACCURATE" || challenge?.rejection_reason === "LOCATION_ACCURACY_MISSING") return copy.locationInaccurateText;
   if (challenge?.rejection_reason === "LOCATION_NOT_CONFIGURED") return copy.locationNotConfiguredText;
   if (fulfillmentType === "pickup") {
-    if (locale === "sr") return "Za plaćanje gotovinom Telegram potvrđuje da se nalazite u Novom Sadu. Tačne koordinate se ne čuvaju.";
-    if (locale === "en") return "For cash payment, Telegram confirms that you are in Novi Sad. Exact coordinates are not stored.";
-    return "Для оплаты наличными Telegram подтвердит, что вы находитесь в Нови Саде. Точные координаты не сохраняются.";
+    if (locale === "sr") return "Za porudžbinu Telegram potvrđuje da se nalazite u Novom Sadu. Tačne koordinate se ne čuvaju.";
+    if (locale === "en") return "For your order, Telegram confirms that you are in Novi Sad. Exact coordinates are not stored.";
+    return "Для заказа Telegram подтвердит, что вы находитесь в Нови Саде. Точные координаты не сохраняются.";
   }
   return copy.locationDefaultText;
 }
@@ -2806,12 +2822,15 @@ function Totals({ subtotal, total, locale, delivery }: { delivery?: boolean; sub
   );
 }
 
-function checkoutPaymentMethods(methods: PaymentMethod[]): Array<Extract<PaymentMethod, "cash" | "crypto">> {
-  const supported = methods.filter((method): method is Extract<PaymentMethod, "cash" | "crypto"> => method === "cash" || method === "crypto");
+type CheckoutMethod = Extract<PaymentMethod, "cash" | "terminal" | "crypto">;
+
+function checkoutPaymentMethods(methods: PaymentMethod[]): Array<CheckoutMethod> {
+  const supported = methods.filter((method): method is CheckoutMethod => method === "cash" || method === "terminal" || method === "crypto");
   return supported;
 }
 
-function paymentMethodTitle(method: Extract<PaymentMethod, "cash" | "crypto">, locale: Locale): string {
+function paymentMethodTitle(method: CheckoutMethod, locale: Locale): string {
+  if (method === "terminal") return locale === "ru" ? "Картой при получении" : locale === "sr" ? "Karticom pri preuzimanju" : "Card on receipt";
   if (method === "crypto") return "Crypto TEST";
   return checkoutCopy(locale).cashTitle;
 }
@@ -2819,6 +2838,7 @@ function paymentMethodTitle(method: Extract<PaymentMethod, "cash" | "crypto">, l
 function paymentStatusLabel(order: Order, locale: Locale): string {
   const copy = clientCopy(locale);
   if (order.payment_method === "crypto") return order.payment_status === "PAID" ? "Crypto TEST · PAID" : "Crypto TEST";
+  if (order.payment_method === "terminal") return order.payment_status === "PAID" ? copy.card + " · " + copy.paid : paymentMethodTitle("terminal", locale);
   if (order.payment_method === "card") return order.payment_status === "PAID" ? `${copy.card} · ${copy.paid}` : copy.card;
   if (order.fulfillment_type === "pickup") return order.payment_status === "PAID" ? `${copy.cashPickup} · ${copy.paid}` : copy.cashPickup;
   return order.payment_status === "PAID" ? `${copy.cash} · ${copy.paid}` : copy.cash;
@@ -3076,8 +3096,9 @@ function errorText(err: unknown, locale: Locale = "ru"): string {
       CALCULATION_EXPIRED: "Цены или заказ изменились. Пересчитайте сумму.",
       AUTH_INVALID: "Telegram авторизация не прошла",
       CONTACT_NOT_VERIFIED: "Контакт Telegram не подтверждён",
-      CASH_LOCATION_REQUIRED: "Для оплаты наличными подтвердите местоположение",
-      CASH_LOCATION_OUTSIDE: "Вы слишком далеко от Нови Сада для оплаты наличными",
+      TERMINAL_UNAVAILABLE: "Терминал недоступен. Проверьте способ оплаты и подтвердите заказ ещё раз.",
+      CASH_LOCATION_REQUIRED: "Подтвердите местоположение",
+      CASH_LOCATION_OUTSIDE: "Вы слишком далеко от Нови Сада для заказа",
       CASH_LOCATION_INACCURATE: "Геолокация неточная. Повторите проверку у окна или на улице.",
       PICKUP_UNAVAILABLE: "Самовывоз сейчас недоступен",
       PICKUP_SLOT_UNAVAILABLE: "Это время уже недоступно. Выберите другой слот.",
@@ -3105,8 +3126,9 @@ function errorText(err: unknown, locale: Locale = "ru"): string {
       CALCULATION_EXPIRED: "Cene ili porudžbina su se promenile. Ponovo izračunajte iznos.",
       AUTH_INVALID: "Telegram autorizacija nije prošla",
       CONTACT_NOT_VERIFIED: "Telegram kontakt nije potvrđen",
-      CASH_LOCATION_REQUIRED: "Za plaćanje gotovinom potvrdite lokaciju",
-      CASH_LOCATION_OUTSIDE: "Predaleko ste od Novog Sada za plaćanje gotovinom",
+      TERMINAL_UNAVAILABLE: "Terminal nije dostupan. Proverite način plaćanja i potvrdite porudžbinu.",
+      CASH_LOCATION_REQUIRED: "Potvrdite lokaciju",
+      CASH_LOCATION_OUTSIDE: "Predaleko ste od Novog Sada za porudžbinu",
       CASH_LOCATION_INACCURATE: "Geolokacija nije dovoljno precizna. Ponovite proveru pored prozora ili napolju.",
       PICKUP_UNAVAILABLE: "Lično preuzimanje trenutno nije dostupno",
       PICKUP_SLOT_UNAVAILABLE: "Ovaj termin više nije dostupan. Izaberite drugi.",
@@ -3134,8 +3156,9 @@ function errorText(err: unknown, locale: Locale = "ru"): string {
       CALCULATION_EXPIRED: "Prices or the order changed. Recalculate the total.",
       AUTH_INVALID: "Telegram authorization failed",
       CONTACT_NOT_VERIFIED: "Telegram contact is not confirmed",
-      CASH_LOCATION_REQUIRED: "Confirm your location for cash payment",
-      CASH_LOCATION_OUTSIDE: "You are too far from Novi Sad for cash payment",
+      TERMINAL_UNAVAILABLE: "Card terminal unavailable. Check the payment method and confirm again.",
+      CASH_LOCATION_REQUIRED: "Confirm your location",
+      CASH_LOCATION_OUTSIDE: "You are too far from Novi Sad to place an order",
       CASH_LOCATION_INACCURATE: "Geolocation is not accurate enough. Repeat the check near a window or outside.",
       PICKUP_UNAVAILABLE: "Pickup is currently unavailable",
       PICKUP_SLOT_UNAVAILABLE: "This pickup time is no longer available. Choose another slot.",

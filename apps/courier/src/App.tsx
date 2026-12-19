@@ -1,9 +1,9 @@
 import { laneSwipe } from "@tk-delivery/staff-core";
-import type { Order, Role } from "@tk-delivery/api-client/generated";
+import type { CourierContact, Order, Role } from "@tk-delivery/api-client/generated";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
-import { clientLabel, courierEtaLink, courierTimeText, createStaffApi, isAuthError, mapLink, openTelegramLink, paymentText, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
+import { clientLabel, courierEtaLink, courierTimeText, createStaffApi, isAuthError, mapLink, money, openTelegramLink, paymentText, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
 import { AlertTriangle, Check, Copy, MapPin, MoreVertical, Phone, RefreshCw, RotateCcw, WifiOff } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +11,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 const api = createStaffApi("COURIER");
 const devSandbox = import.meta.env.VITE_DEV_SANDBOX === "true";
 const courierSeenOrdersKey = "tk-courier-seen-orders-v1";
+type ContactAction = "profile" | "request";
+type ContactClient = (order: Order, action: ContactAction) => Promise<CourierContact>;
 type CourierLane = "now" | "later";
 type ConfirmDialogState = {
   title: string;
@@ -116,19 +118,20 @@ export function App() {
   }, [token]);
 
   async function markDelivered(order: Order) {
-    const cash = order.payment_method === "cash" && order.payment_status !== "PAID";
+    const terminal = order.payment_method === "terminal";
+    const collect = terminal || (order.payment_method === "cash" && order.payment_status !== "PAID");
     if (actionLock.current) return;
     actionLock.current = true;
     const confirmed = await askConfirm({
-      title: `Заказ #${order.public_number} доставлен?`,
-      confirmLabel: cash ? "Доставлено и оплачено" : "Доставлено",
+      title: collect ? `Заказ #${order.public_number} · ${money(order.total_minor)}\n${terminal ? "Терминал подтвердил оплату?" : "Наличные получены?"}` : `Заказ #${order.public_number} доставлен?`,
+      confirmLabel: collect ? "Доставлено и оплачено" : "Доставлено",
     });
     if (!confirmed) { actionLock.current = false; return; }
     markSeen(order.id);
     setBusy(order.id);
     setActionError("");
     try {
-      await withAuth((authToken) => api.markDelivered(authToken, order.id, `delivered-${order.id}-${order.version}`, order.version));
+      await withAuth((authToken) => api.markDelivered(authToken, order.id, `delivered-${order.id}-${order.version}`, order.version, terminal));
       ++revision.current;
       setOrders((current) => current.filter((entry) => entry.id !== order.id));
     } catch (err) {
@@ -139,6 +142,9 @@ export function App() {
       setBusy("");
     }
   }
+
+  const contactClient: ContactClient = (order, action) =>
+    withAuth((authToken) => api.contactClient(authToken, order.id, action));
 
   async function sendETA(order: Order, minutes: number) {
     if (etaBusy || actionLock.current) return;
@@ -233,6 +239,7 @@ export function App() {
           etaBusy={etaBusy}
           onSeen={markSeen}
           onDelivered={markDelivered}
+          onContact={contactClient}
           onETA={sendETA}
           onStart={startDelivery}
         />
@@ -245,6 +252,7 @@ export function App() {
           etaBusy={etaBusy}
           onSeen={markSeen}
           onDelivered={markDelivered}
+          onContact={contactClient}
           onETA={sendETA}
           onReset={resetDelivery}
         />
@@ -263,12 +271,13 @@ type CourierLaneColumnProps = {
   etaBusy: string;
   onSeen(orderId: string): void;
   onDelivered(order: Order): void;
+  onContact: ContactClient;
   onETA(order: Order, minutes: number): void;
   onStart?(order: Order): Promise<boolean>;
   onReset?(order: Order): void;
 };
 
-function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen, onDelivered, onETA, onStart, onReset }: CourierLaneColumnProps) {
+function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen, onDelivered, onContact, onETA, onStart, onReset }: CourierLaneColumnProps) {
   return (
     <section className={`courier-lane lane-${lane}`} aria-label={title}>
       <div className="lane-title"><h2>{title}</h2><span>{orders.length}</span></div>
@@ -284,6 +293,7 @@ function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen
               onSeen={onSeen}
               onDelivered={onDelivered}
               onStart={onStart}
+              onContact={onContact}
               onETA={onETA}
               onReset={onReset}
             />
@@ -294,7 +304,7 @@ function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen
   );
 }
 
-function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, onStart, onETA, onReset }: { order: Order; unread: boolean; busy: boolean; etaBusy: string; onSeen(orderId: string): void; onDelivered(order: Order): void; onStart?(order: Order): Promise<boolean>; onETA(order: Order, minutes: number): void; onReset?(order: Order): void }) {
+function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, onStart, onContact, onETA, onReset }: { order: Order; unread: boolean; busy: boolean; etaBusy: string; onSeen(orderId: string): void; onDelivered(order: Order): void; onStart?(order: Order): Promise<boolean>; onContact: ContactClient; onETA(order: Order, minutes: number): void; onReset?(order: Order): void }) {
   return (
     <article className={`order-row${unread ? " is-new" : ""}${order.courier_started_at ? " is-driving" : ""}`} onClick={() => onSeen(order.id)}>
       <OrderAvatar order={order} unread={unread} />
@@ -306,7 +316,9 @@ function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, o
             <Menu order={order} busy={busy} onReset={onReset} />
           </div>
         </div>
-        <div className="order-meta-line"><CustomerBadge order={order} /><span className="payment-chip">{paymentText(order)}</span></div>
+        <div className="payment-chip" data-method={order.payment_method}>{paymentText(order)}</div>
+        <div className="order-meta-line"><CustomerBadge order={order} /></div>
+        {!telegramUserLink(order) && <ClientContact order={order} onContact={onContact} />}
         {(order.delivery_requested_at || order.estimated_ready_at) && <div className="delivery-timing-compact">{order.delivery_requested_at && <span>Клиент просил к ~{new Date(order.delivery_requested_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>}{order.estimated_ready_at && <span>Кухня ожидала ~{new Date(order.estimated_ready_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>}</div>}
         <div className="address-compact"><MapPin size={18} /><span><strong>Забрать</strong> · {order.menu_location_code === "delivery" ? "Кухня доставки" : order.menu_location_code === "podbara" ? "Подбара" : "Телеп"}{order.dispatch_address && ` · ${order.dispatch_address}`}</span></div>
         <div className="address-compact"><MapPin size={18} /><span><strong>Отвезти</strong> · {order.address || "Адрес не указан"}</span></div>
@@ -323,7 +335,7 @@ function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, o
         </div>
         <div className="eta compact-eta" onClick={(event) => event.stopPropagation()}>
           <span>Буду через</span>
-          <div>{[5, 10, 15, 20].map((minutes) => <button key={minutes} disabled={!!etaBusy || busy} title={courierEtaLink(order, minutes) ? "Открыть ЛС с готовым сообщением" : "У клиента нет username, отправим через bot"} onClick={() => void onETA(order, minutes)}>{minutes} мин</button>)}</div>
+          <div>{[5, 10, 15, 20].map((minutes) => <button key={minutes} disabled={!!etaBusy || busy} title={courierEtaLink(order, minutes) ? "Открыть ЛС с готовым сообщением" : "Отправить время через бота"} onClick={() => void onETA(order, minutes)}>{minutes} мин</button>)}</div>
         </div>
       </div>
     </article>
@@ -351,6 +363,53 @@ function OrderAvatar({ order, unread }: { order: Order; unread: boolean }) {
       <small>#{order.public_number}</small>
       {unread && <i />}
     </span>
+  );
+}
+
+function ClientContact({ order, onContact }: { order: Order; onContact: ContactClient }) {
+  const [result, setResult] = useState<CourierContact>();
+  const [pending, setPending] = useState<ContactAction>();
+  const [error, setError] = useState("");
+  const sending = useRef(false);
+
+  async function contact(action: ContactAction) {
+    if (sending.current) return;
+    sending.current = true;
+    setPending(action);
+    setError("");
+    try {
+      const reply = await onContact(order, action);
+      if (reply.status === "failed") {
+        setError("Бот не смог отправить сообщение. Попробуйте другой способ связи.");
+      } else {
+        setResult(reply);
+      }
+    } catch (err) {
+      setError((err as { code?: string })?.code === "RATE_LIMITED"
+        ? "Повторить можно через минуту. Проверьте сообщения бота."
+        : "Не удалось проверить отправку. Проверьте связь и статус заказа.");
+    } finally {
+      sending.current = false;
+      setPending(undefined);
+    }
+  }
+
+  const hint = result && {
+    sent: "В чате с ботом нажмите «Открыть профиль клиента», затем «Написать».",
+    unavailable: "Telegram не дал открыть профиль. Попросите клиента написать первым.",
+    requested: "Бот попросил клиента написать вам в Telegram.",
+    username_requested: "Бот попросил клиента задать @username и снова открыть приложение.",
+    preview: "Тестовый заказ. Сообщения не отправляются.",
+    failed: "",
+  }[result.status];
+  const done = result && ["requested", "username_requested", "preview"].includes(result.status);
+  return (
+    <div className="client-contact" onPointerDown={event => event.stopPropagation()}>
+      <div role="status">{pending ? "Отправляем…" : error || hint}</div>
+      {result?.bot_url && <button type="button" onClick={() => openTelegramLink(result.bot_url!)}>Открыть бота</button>}
+      {!result && <button type="button" disabled={!!pending} onClick={() => void contact("profile")}>Получить профиль в боте</button>}
+      {!done && <button type="button" disabled={!!pending} onClick={() => void contact("request")}>Попросить клиента написать</button>}
+    </div>
   );
 }
 

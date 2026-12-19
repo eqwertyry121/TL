@@ -45,7 +45,7 @@ const (
 	deliveryAlertTelegramID   = int64(8609105840)
 	orderAdditionWindow       = 5 * time.Minute
 	pickupAddressSnapshot     = "Самовывоз"
-	currentTermsVersion       = "2026-12-19"
+	currentTermsVersion       = "2026-12-19.2"
 	maxPhoneLength            = 32
 	maxAddressLength          = 240
 	maxCustomerCommentLength  = 300
@@ -2016,7 +2016,7 @@ func (s *Store) CalculateAddition(ctx context.Context, sess core.Session, orderI
 	if err := orderScheduleError(now, settings); err != nil {
 		return core.Calculation{}, err
 	}
-	if status != core.StatusNew || paymentMethod != core.PaymentCash || kitchenStartedAt.Valid {
+	if status != core.StatusNew || !paymentMethod.OnReceipt() || kitchenStartedAt.Valid {
 		return core.Calculation{}, core.ErrOrderStatusConflict
 	}
 	if !now.UTC().Before(additionCutoff(createdAt, pickupAt, pickupCookAt, fulfillmentType, settings)) {
@@ -2753,7 +2753,10 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if strings.TrimSpace(idempotencyKey) == "" {
 		return core.Order{}, core.ErrIdempotencyConflict
 	}
-	if input.PaymentMethod != "" && input.PaymentMethod != core.PaymentCash {
+	if input.PaymentMethod == "" {
+		input.PaymentMethod = core.PaymentCash
+	}
+	if !input.PaymentMethod.OnReceipt() {
 		return core.Order{}, core.ErrPaymentNotConfirmed
 	}
 	menuLocation, err := core.MenuLocation(input.MenuLocationCode)
@@ -2764,7 +2767,7 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 	if err != nil {
 		return core.Order{}, err
 	}
-	if !settings.CashEnabled {
+	if input.PaymentMethod == core.PaymentCash && !settings.CashEnabled {
 		return core.Order{}, core.ErrPaymentNotConfirmed
 	}
 	if !input.TermsAccepted {
@@ -2823,6 +2826,19 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 			return core.Order{}, err
 		}
 		return s.OrderByID(ctx, orderID, true)
+	}
+	paymentStatus := core.PaymentCashPending
+	if input.PaymentMethod == core.PaymentTerminal {
+		// The toggle affects new orders only. Hold the lock until this order commits.
+		var enabled bool
+		if err := tx.QueryRow(ctx, `SELECT terminal_enabled AND NOT retired FROM reservation_locations
+			WHERE code=$1 FOR SHARE`, menuLocation).Scan(&enabled); err != nil {
+			return core.Order{}, err
+		}
+		if !enabled {
+			return core.Order{}, core.ErrTerminalUnavailable
+		}
+		paymentStatus = core.PaymentTerminalPending
 	}
 	var policy DeliveryLocationSettings
 	dispatch := ""
@@ -2968,12 +2984,12 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 			pickup_at, pickup_original_at, pickup_cook_at, pickup_address_snapshot, pickup_instructions_snapshot,
 			delivery_time_mode, delivery_requested_at, delivery_target_at, delivery_queue_delay_minutes, dev_concurrent_order, pickup_location_code, menu_location_code, dispatch_address_snapshot,delivery_free_from_minor
 		)
-		VALUES ($1, $2, 'NEW', 'cash', 'CASH_PENDING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13, $14, $15, $16, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27,$28)
+		VALUES ($1, $2, 'NEW', $29, $30, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13, $14, $15, $16, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27,$28)
 		RETURNING id, public_number, created_at
 	`, sess.UserID, string(fulfillmentType), subtotal, delivery, total, currency, phoneCipher, phoneHash, addressCipher, comment, localeOrDefault(input.Locale),
 		termsVersion, uuidSQL(cashLocationChallengeID), timeSQL(cashLocationVerifiedAt), intSQL(cashLocationDistance),
 		timeSQL(pickupAt), timeSQL(pickupCookAtValue), pickupAddress, pickupInstructionsForLocale(fulfillmentType, settings, input.Locale),
-		deliveryTimeMode, timeSQL(deliveryRequestedAt), timeSQL(deliveryTargetAt), deliveryQueueDelayMinutes, input.AllowConcurrentActiveOrders, pickupLocation, menuLocation, dispatch, settings.DeliveryFreeFromMinor).
+		deliveryTimeMode, timeSQL(deliveryRequestedAt), timeSQL(deliveryTargetAt), deliveryQueueDelayMinutes, input.AllowConcurrentActiveOrders, pickupLocation, menuLocation, dispatch, settings.DeliveryFreeFromMinor, input.PaymentMethod, paymentStatus).
 		Scan(&orderID, &publicNumber, &createdAt)
 	if err != nil {
 		if isUniqueViolation(err, "idx_orders_one_active_per_client") {
@@ -3059,8 +3075,8 @@ func (s *Store) CreateCashOrder(ctx context.Context, sess core.Session, input Cr
 		ClientPhotoURL:             sess.PhotoURL,
 		FulfillmentType:            fulfillmentType,
 		FulfillmentStatus:          core.StatusNew,
-		PaymentMethod:              core.PaymentCash,
-		PaymentStatus:              core.PaymentCashPending,
+		PaymentMethod:              input.PaymentMethod,
+		PaymentStatus:              paymentStatus,
 		SubtotalMinor:              subtotal,
 		DeliveryFeeMinor:           delivery,
 		TotalMinor:                 total,
@@ -3713,7 +3729,7 @@ func (s *Store) CancelOrder(ctx context.Context, sess core.Session, orderID uuid
 		), updated AS (
 			UPDATE orders o
 			SET fulfillment_status='CANCELLED',
-				payment_status=CASE WHEN payment_status='CASH_PENDING' THEN 'FAILED' ELSE payment_status END,
+				payment_status=CASE WHEN payment_status IN ('CASH_PENDING','TERMINAL_PENDING') THEN 'FAILED' ELSE payment_status END,
 				cancelled_at=now(), updated_at=now(), version=version+1
 			FROM target
 			WHERE o.id=target.id
@@ -4111,6 +4127,9 @@ func (s *Store) AdminDashboard(ctx context.Context, sess core.Session, now time.
 	payments := []string{}
 	if settings.CashEnabled {
 		payments = append(payments, "cash")
+	}
+	if settings.TerminalEnabled {
+		payments = append(payments, string(core.PaymentTerminal))
 	}
 	if settings.CardEnabled {
 		payments = append(payments, "card")
@@ -4660,7 +4679,7 @@ func (s *Store) AddOrderItems(ctx context.Context, sess core.Session, orderID uu
 	if err := orderScheduleError(now, settings); err != nil {
 		return core.Order{}, err
 	}
-	if status != core.StatusNew || paymentMethod != core.PaymentCash || orderVersion != input.ExpectedVersion || kitchenStartedAt.Valid {
+	if status != core.StatusNew || !paymentMethod.OnReceipt() || orderVersion != input.ExpectedVersion || kitchenStartedAt.Valid {
 		return core.Order{}, core.ErrOrderStatusConflict
 	}
 	if !now.UTC().Before(additionCutoff(createdAt, pickupAt, pickupCookAt, fulfillmentType, settings)) {
@@ -4776,7 +4795,7 @@ func (s *Store) MarkReady(ctx context.Context, sess core.Session, orderID uuid.U
 	if sess.ActiveRole != core.RoleKitchen {
 		return core.Order{}, core.ErrForbidden
 	}
-	return s.transition(ctx, sess, orderID, "orders.mark_ready", idempotencyKey, requestHash, core.StatusNew, core.StatusOutForDelivery, expectedVersionValue(expectedVersion))
+	return s.transition(ctx, sess, orderID, "orders.mark_ready", idempotencyKey, requestHash, core.StatusNew, core.StatusOutForDelivery, expectedVersionValue(expectedVersion), false)
 }
 
 func (s *Store) EstimateReady(ctx context.Context, sess core.Session, orderID uuid.UUID, input EstimateReadyInput, idempotencyKey, requestHash string, now time.Time) (core.Order, error) {
@@ -4953,11 +4972,11 @@ func (s *Store) setKitchenPreparation(ctx context.Context, sess core.Session, or
 	return s.OrderByID(ctx, orderID, false)
 }
 
-func (s *Store) MarkDelivered(ctx context.Context, sess core.Session, orderID uuid.UUID, idempotencyKey, requestHash string, expectedVersion ...int) (core.Order, error) {
+func (s *Store) MarkDelivered(ctx context.Context, sess core.Session, orderID uuid.UUID, idempotencyKey, requestHash string, expectedVersion int, terminalPaid bool) (core.Order, error) {
 	if sess.ActiveRole != core.RoleCourier {
 		return core.Order{}, core.ErrForbidden
 	}
-	return s.transition(ctx, sess, orderID, "orders.mark_delivered", idempotencyKey, requestHash, core.StatusOutForDelivery, core.StatusDelivered, expectedVersionValue(expectedVersion))
+	return s.transition(ctx, sess, orderID, "orders.mark_delivered", idempotencyKey, requestHash, core.StatusOutForDelivery, core.StatusDelivered, expectedVersion, terminalPaid)
 }
 
 func (s *Store) StartCourierDelivery(ctx context.Context, sess core.Session, orderID uuid.UUID, idempotencyKey, requestHash string, expectedVersion int) (core.Order, error) {
@@ -5041,7 +5060,7 @@ func (s *Store) setCourierDelivery(ctx context.Context, sess core.Session, order
 	return s.OrderByID(ctx, orderID, true)
 }
 
-func (s *Store) MarkPickupCollected(ctx context.Context, sess core.Session, orderID uuid.UUID, idempotencyKey, requestHash string, expectedVersion ...int) (core.Order, error) {
+func (s *Store) MarkPickupCollected(ctx context.Context, sess core.Session, orderID uuid.UUID, idempotencyKey, requestHash string, expectedVersion int, terminalPaid bool) (core.Order, error) {
 	if sess.ActiveRole != core.RoleKitchen {
 		return core.Order{}, core.ErrForbidden
 	}
@@ -5068,19 +5087,19 @@ func (s *Store) MarkPickupCollected(ctx context.Context, sess core.Session, orde
 		return s.OrderByID(ctx, existingID, false)
 	}
 
-	expectedVersionNumber := expectedVersionValue(expectedVersion)
 	var updatedID uuid.UUID
 	err = tx.QueryRow(ctx, `
 		UPDATE orders
 		SET fulfillment_status='DELIVERED',
-			payment_status=CASE WHEN payment_method='cash' THEN 'PAID' ELSE payment_status END,
+			payment_status=CASE WHEN payment_method IN ('cash','terminal') THEN 'PAID' ELSE payment_status END,
 			delivered_at=now(), updated_at=now(), version=version+1
 		WHERE id=$1
 			AND fulfillment_type='pickup'
 		AND fulfillment_status='READY_FOR_PICKUP'
+			AND (payment_method='terminal')=$3
 			AND ($2::int <= 0 OR version=$2)
 		RETURNING id
-	`, orderID, expectedVersionNumber).Scan(&updatedID)
+	`, orderID, expectedVersion, terminalPaid).Scan(&updatedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Order{}, core.ErrOrderStatusConflict
 	}
@@ -5161,7 +5180,7 @@ func (s *Store) SendCourierETA(ctx context.Context, sess core.Session, orderID u
 	return tx.Commit(ctx)
 }
 
-func (s *Store) transition(ctx context.Context, sess core.Session, orderID uuid.UUID, operation, idempotencyKey, requestHash string, from, to core.FulfillmentStatus, expectedVersion int) (core.Order, error) {
+func (s *Store) transition(ctx context.Context, sess core.Session, orderID uuid.UUID, operation, idempotencyKey, requestHash string, from, to core.FulfillmentStatus, expectedVersion int, terminalPaid bool) (core.Order, error) {
 	if strings.TrimSpace(idempotencyKey) == "" {
 		return core.Order{}, core.ErrIdempotencyConflict
 	}
@@ -5207,8 +5226,9 @@ func (s *Store) transition(ctx context.Context, sess core.Session, orderID uuid.
 			UPDATE orders
 			SET fulfillment_status='DELIVERED', payment_status='PAID', delivered_at=now(), updated_at=now(), version=version+1
 			WHERE id=$1 AND fulfillment_type='delivery' AND fulfillment_status='OUT_FOR_DELIVERY' AND ($2::int <= 0 OR version=$2)
+				AND (payment_method='terminal')=$3
 			RETURNING id, 'OUT_FOR_DELIVERY', version, fulfillment_type
-		`, orderID, expectedVersion).Scan(&updatedID, &previous, &orderVersion, &fulfillmentType)
+		`, orderID, expectedVersion, terminalPaid).Scan(&updatedID, &previous, &orderVersion, &fulfillmentType)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Order{}, core.ErrOrderStatusConflict
@@ -5474,7 +5494,7 @@ func (s *Store) attachAdditionState(order *core.Order, settings core.Settings) {
 		order.AddItemsReason = "kitchen_started"
 		return
 	}
-	if order.PaymentMethod != core.PaymentCash {
+	if !order.PaymentMethod.OnReceipt() {
 		order.AddItemsReason = "payment_method"
 		return
 	}
@@ -5840,7 +5860,7 @@ func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows, includeP
 			continue
 		}
 		settings := perMenu[order.MenuLocationCode]
-		if order.FulfillmentStatus == core.StatusNew && order.PaymentMethod == core.PaymentCash && order.LatestAddition == nil && settings.Schedule == nil {
+		if order.FulfillmentStatus == core.StatusNew && order.PaymentMethod.OnReceipt() && order.LatestAddition == nil && settings.Schedule == nil {
 			settings, err = s.SettingsForLocation(ctx, order.MenuLocationCode)
 			settings.LocationDayOff = closedLocations[order.MenuLocationCode]
 			perMenu[order.MenuLocationCode] = settings

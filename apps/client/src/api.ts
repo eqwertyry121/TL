@@ -195,7 +195,7 @@ function demoApi(location: MenuLocationCode): Api {
 		async productEvents() {},
     async calculateAddition(_token, orderId, items) {
       const order = loadDemoOrders().find((entry) => entry.id === orderId);
-      if (!order || order.fulfillment_status !== "NEW" || order.payment_method !== "cash" || order.latest_addition) {
+      if (!order || order.fulfillment_status !== "NEW" || !["cash","terminal"].includes(order.payment_method) || order.latest_addition) {
         throw apiError("ORDER_STATUS_CONFLICT");
       }
       if (order.menu_location_code !== location || location === "telep") throw apiError("ORDER_STATUS_CONFLICT");
@@ -264,12 +264,13 @@ function demoApi(location: MenuLocationCode): Api {
       if (input.fulfillment_type !== "pickup" && !input.address.trim()) {
         throw apiError("INVALID_INPUT");
       }
-      if (input.payment_method === "cash" && loadDemoSettings().cash_location_required && !input.cash_location_challenge_id) {
+      if (input.payment_method !== "crypto" && loadDemoSettings().cash_location_required && !input.cash_location_challenge_id) {
         throw apiError("CASH_LOCATION_REQUIRED");
       }
       const orders = loadDemoOrders();
       const existing = orders.find((order) => (order as DemoOrder).__key === idempotencyKey);
       if (existing) return stripDemo(existing);
+      if (input.payment_method === "terminal" && !runtime.enabled_payments.includes("terminal")) throw apiError("TERMINAL_UNAVAILABLE");
       if (input.fulfillment_type === "delivery" && (location !== "delivery" || !runtime.delivery_enabled)) {
         throw apiError("DELIVERY_UNAVAILABLE");
       }
@@ -291,7 +292,7 @@ function demoApi(location: MenuLocationCode): Api {
         menu_location_code: location,
         fulfillment_status: "NEW",
         payment_method: input.payment_method,
-        payment_status: input.payment_method === "crypto" ? "PAID" : "CASH_PENDING",
+        payment_status: input.payment_method === "crypto" ? "PAID" : input.payment_method === "terminal" ? "TERMINAL_PENDING" : "CASH_PENDING",
         subtotal_minor: decoded.subtotal_minor,
         delivery_fee_minor: decoded.delivery_fee_minor,
         total_minor: decoded.total_minor,
@@ -322,7 +323,7 @@ function demoApi(location: MenuLocationCode): Api {
     async addOrderItems(_token, orderId, input, idempotencyKey) {
       const orders = loadDemoOrders();
       const order = orders.find((entry) => entry.id === orderId);
-      if (!order || order.fulfillment_status !== "NEW" || order.payment_method !== "cash" || order.latest_addition || order.version !== input.expected_version) {
+      if (!order || order.fulfillment_status !== "NEW" || !["cash","terminal"].includes(order.payment_method) || order.latest_addition || order.version !== input.expected_version) {
         throw apiError("ORDER_STATUS_CONFLICT");
       }
       const existing = (order as DemoOrder & { __additionKey?: string }).__additionKey === idempotencyKey;
@@ -570,6 +571,7 @@ function loadDemoRuntime(location: MenuLocationCode = "podbara"): Runtime {
     support_text: "@Tako_Lako_N",
     enabled_payments: [
       ...(settings.cash_enabled ? ["cash" as const] : []),
+      ...(localStorage.getItem("tk-admin-terminal-" + location) === "true" ? ["terminal" as const] : []),
       ...(settings.crypto_enabled ? ["crypto" as const] : []),
     ],
     cash_location_required: settings.cash_location_required,

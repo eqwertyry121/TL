@@ -1330,7 +1330,7 @@ func TestClientBootstrapOrdersPreferActiveAndFallbackToLatest(t *testing.T) {
 	if _, err := st.MarkReady(ctx, kitchenSession, firstOrder.ID, "idem-ready-client-bootstrap-1", "ready-hash-client-bootstrap-1"); err != nil {
 		t.Fatalf("mark first ready: %v", err)
 	}
-	if _, err := st.MarkDelivered(ctx, courierSession, firstOrder.ID, "idem-delivered-client-bootstrap-1", "delivered-hash-client-bootstrap-1"); err != nil {
+	if _, err := st.MarkDelivered(ctx, courierSession, firstOrder.ID, "idem-delivered-client-bootstrap-1", "delivered-hash-client-bootstrap-1", 0, false); err != nil {
 		t.Fatalf("mark first delivered: %v", err)
 	}
 	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111402", "Novi Sad bootstrap two", "idem-client-bootstrap-2", now.Add(time.Hour))
@@ -1346,7 +1346,7 @@ func TestClientBootstrapOrdersPreferActiveAndFallbackToLatest(t *testing.T) {
 	if _, err := st.MarkReady(ctx, kitchenSession, secondOrder.ID, "idem-ready-client-bootstrap-2", "ready-hash-client-bootstrap-2"); err != nil {
 		t.Fatalf("mark second ready: %v", err)
 	}
-	if _, err := st.MarkDelivered(ctx, courierSession, secondOrder.ID, "idem-delivered-client-bootstrap-2", "delivered-hash-client-bootstrap-2"); err != nil {
+	if _, err := st.MarkDelivered(ctx, courierSession, secondOrder.ID, "idem-delivered-client-bootstrap-2", "delivered-hash-client-bootstrap-2", 0, false); err != nil {
 		t.Fatalf("mark second delivered: %v", err)
 	}
 	orders, err = st.ClientBootstrapOrders(ctx, clientListSession)
@@ -1863,7 +1863,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err := st.SendCourierETA(ctx, courierSession, order.ID, 10); !errors.Is(err, core.ErrOrderStatusConflict) {
 		t.Fatalf("pickup ETA should be blocked, got %v", err)
 	}
-	if _, err := st.MarkDelivered(ctx, courierSession, order.ID, "idem-pickup-courier-delivered", "request-hash-pickup-courier-delivered", ready.Version); !errors.Is(err, core.ErrOrderStatusConflict) {
+	if _, err := st.MarkDelivered(ctx, courierSession, order.ID, "idem-pickup-courier-delivered", "request-hash-pickup-courier-delivered", ready.Version, false); !errors.Is(err, core.ErrOrderStatusConflict) {
 		t.Fatalf("courier delivery should be blocked for pickup, got %v", err)
 	}
 	if err := st.ResendOrderNotification(ctx, adminSession, order.ID, "courier", "pickup should not notify courier"); !errors.Is(err, core.ErrOrderStatusConflict) {
@@ -1877,7 +1877,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if len(kitchenOrders) != 1 || kitchenOrders[0].ID != order.ID || kitchenOrders[0].FulfillmentStatus != core.StatusReadyForPickup || kitchenOrders[0].PickupLocationCode != "podbara" {
 		t.Fatalf("pickup ready order should stay visible for kitchen handoff, got %+v", kitchenOrders)
 	}
-	delivered, err := st.MarkPickupCollected(ctx, kitchenSession, order.ID, "idem-pickup-collected", "request-hash-pickup-collected", ready.Version)
+	delivered, err := st.MarkPickupCollected(ctx, kitchenSession, order.ID, "idem-pickup-collected", "request-hash-pickup-collected", ready.Version, false)
 	if err != nil {
 		t.Fatalf("mark pickup collected: %v", err)
 	}
@@ -2057,7 +2057,7 @@ func TestCreateCashOrderQueryCountIsBoundedByCartSize(t *testing.T) {
 	st, pool, counter := newDeliveryStoreWithQueryCounter(t, ctx)
 	defer pool.Close()
 
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 	singleMenuItem := []core.CartItemInput{{ItemID: seededMenuItemInputs[0].ItemID, Quantity: 2}}
 	singleSession, singleInput := prepareCashOrderForCart(
 		t,
@@ -2216,7 +2216,7 @@ func TestOrderListQueryCountIsBoundedByOrderCount(t *testing.T) {
 	}
 
 	clientListSession := clientSession(t, ctx, st, clientTelegramID)
-	if _, err := st.MarkDelivered(ctx, courierSession, orderIDs[0], "idem-delivered-client-page", "delivered-hash-client-page"); err != nil {
+	if _, err := st.MarkDelivered(ctx, courierSession, orderIDs[0], "idem-delivered-client-page", "delivered-hash-client-page", 0, false); err != nil {
 		t.Fatalf("mark delivered before client pagination: %v", err)
 	}
 	createVerifiedCashOrder(
