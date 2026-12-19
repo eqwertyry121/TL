@@ -115,23 +115,27 @@ export function upsertCartLine(cart: CartState, line: CartLine): CartState {
   return { version: 1, lines: next };
 }
 
-export function loadCheckoutDraft(): CheckoutDraft {
+function checkoutKey(key: string, menu?: MenuLocationCode) {
+  return menu ? key + "." + menu : key;
+}
+
+export function loadCheckoutDraft(menu?: MenuLocationCode): CheckoutDraft {
   clearLegacySensitiveLocalStorage();
   try {
-    const parsed = JSON.parse(sessionStorage.getItem(CHECKOUT_KEY) || "") as StoredCheckoutDraft;
+    const parsed = JSON.parse(sessionStorage.getItem(checkoutKey(CHECKOUT_KEY, menu)) || "") as StoredCheckoutDraft;
     if (parsed?.version === 1 && parsed.draft && isRecent(parsed.savedAt, CHECKOUT_DRAFT_TTL_MS)) {
       return normalizeCheckoutDraft(parsed.draft);
     }
-    removeSessionStorageItem(CHECKOUT_KEY);
+    removeSessionStorageItem(checkoutKey(CHECKOUT_KEY, menu));
   } catch {
-    removeSessionStorageItem(CHECKOUT_KEY);
+    removeSessionStorageItem(checkoutKey(CHECKOUT_KEY, menu));
   }
   return emptyCheckoutDraft();
 }
 
-export function saveCheckoutDraft(draft: CheckoutDraft): void {
+export function saveCheckoutDraft(draft: CheckoutDraft, menu?: MenuLocationCode): void {
   try {
-    sessionStorage.setItem(CHECKOUT_KEY, JSON.stringify({
+    sessionStorage.setItem(checkoutKey(CHECKOUT_KEY, menu), JSON.stringify({
       version: 1,
       draft,
       savedAt: new Date().toISOString(),
@@ -171,13 +175,13 @@ export function checkoutCartSignature(lines: CartLine[]): string {
     .join("|");
 }
 
-export function loadCheckoutProgress(cartSignature: string): CheckoutProgress | null {
+export function loadCheckoutProgress(cartSignature: string, menu?: MenuLocationCode): CheckoutProgress | null {
   clearLegacySensitiveLocalStorage();
   if (!cartSignature) return null;
   try {
-    const parsed = JSON.parse(sessionStorage.getItem(CHECKOUT_PROGRESS_KEY) || "") as CheckoutProgress;
+    const parsed = JSON.parse(sessionStorage.getItem(checkoutKey(CHECKOUT_PROGRESS_KEY, menu)) || "") as CheckoutProgress;
     if (parsed?.version !== 1 || parsed.cartSignature !== cartSignature || !isFuture(parsed.calculation?.expires_at)) {
-      clearCheckoutProgress();
+      clearCheckoutProgress(menu);
       return null;
     }
     if (parsed.cashLocation && !isFuture(parsed.cashLocation.expires_at)) {
@@ -189,9 +193,9 @@ export function loadCheckoutProgress(cartSignature: string): CheckoutProgress | 
   }
 }
 
-export function saveCheckoutProgress(cartSignature: string, calculation: Calculation | null, cashLocation: CashLocationChallenge | null): void {
+export function saveCheckoutProgress(cartSignature: string, calculation: Calculation | null, cashLocation: CashLocationChallenge | null, menu?: MenuLocationCode): void {
   if (!cartSignature || !calculation || !isFuture(calculation.expires_at)) {
-    clearCheckoutProgress();
+    clearCheckoutProgress(menu);
     return;
   }
   const progress: CheckoutProgress = {
@@ -202,14 +206,14 @@ export function saveCheckoutProgress(cartSignature: string, calculation: Calcula
     savedAt: new Date().toISOString(),
   };
   try {
-    sessionStorage.setItem(CHECKOUT_PROGRESS_KEY, JSON.stringify(progress));
+    sessionStorage.setItem(checkoutKey(CHECKOUT_PROGRESS_KEY, menu), JSON.stringify(progress));
   } catch {
     // Progress cache is an accelerator only.
   }
 }
 
-export function clearCheckoutProgress(): void {
-  removeSessionStorageItem(CHECKOUT_PROGRESS_KEY);
+export function clearCheckoutProgress(menu?: MenuLocationCode): void {
+  removeSessionStorageItem(checkoutKey(CHECKOUT_PROGRESS_KEY, menu));
 }
 
 export function loadLocale(fallback: Locale): Locale {

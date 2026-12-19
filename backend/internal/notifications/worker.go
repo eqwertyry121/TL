@@ -847,6 +847,8 @@ func (w *Worker) courierText(ctx context.Context, orderID uuid.UUID) (string, er
 	point := "Телеп"
 	if location == "podbara" {
 		point = "Подбара"
+	} else if location == "delivery" {
+		point = "Кухня доставки"
 	}
 	if dispatch != "" {
 		point += " · " + dispatch

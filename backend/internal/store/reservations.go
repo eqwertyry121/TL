@@ -47,7 +47,7 @@ func (s *Store) SetPickupLocationOpen(ctx context.Context, sess core.Session, co
 		return core.ReservationLocation{}, err
 	}
 	defer rollback(ctx, tx)
-	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1 FOR UPDATE`, code))
+	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code<>'delivery' AND NOT retired AND code=$1 FOR UPDATE`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationLocation{}, core.ErrInvalidInput
 	}
@@ -101,7 +101,7 @@ func (s *Store) Locations(ctx context.Context) ([]core.ReservationLocation, erro
 	rows, err := s.pool.Query(ctx, `SELECT code, name, address, max_guests, booking_mode, is_open,
 		pickup_open AND (SELECT pickup_enabled FROM app_settings WHERE id=true),
 		seat_capacity, slot_step_minutes, duration_minutes, advance_days, version
-		FROM reservation_locations WHERE NOT retired ORDER BY code`)
+		FROM reservation_locations WHERE code<>'delivery' AND NOT retired ORDER BY code`)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +126,7 @@ func (s *Store) SetReservationLocationOpen(ctx context.Context, sess core.Sessio
 		return core.ReservationLocation{}, err
 	}
 	defer rollback(ctx, tx)
-	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1 FOR UPDATE`, code))
+	location, err := scanReservationLocation(tx.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code<>'delivery' AND NOT retired AND code=$1 FOR UPDATE`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationLocation{}, core.ErrInvalidInput
 	}
@@ -156,7 +156,7 @@ func (s *Store) ReservationAvailability(ctx context.Context, sess core.Session, 
 		return core.ReservationAvailability{}, core.ErrForbidden
 	}
 	locationCode = reservationLocationCode(locationCode)
-	location, err := scanReservationLocation(s.pool.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE NOT retired AND code=$1`, locationCode))
+	location, err := scanReservationLocation(s.pool.QueryRow(ctx, `SELECT `+reservationLocationColumns+` FROM reservation_locations WHERE code<>'delivery' AND NOT retired AND code=$1`, locationCode))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.ReservationAvailability{}, core.ErrInvalidInput
 	}

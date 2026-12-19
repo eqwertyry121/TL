@@ -130,7 +130,8 @@ export function App() {
       if (stopped) return;
       applySession(response.session);
       setOrders(response.orders);
-      if (response.orders.length && response.orders.every(order => order.fulfillment_type === "delivery")) {
+      if ((response.kitchen_locations?.includes("delivery") && !response.kitchen_locations.includes("podbara")) ||
+          (response.orders.length && response.orders.every(order => order.fulfillment_type === "delivery"))) {
         setActiveWindow("delivery");
       }
       lastUpdatedRef.current = new Date();

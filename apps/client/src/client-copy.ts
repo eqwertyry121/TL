@@ -6,8 +6,6 @@ export type ClientCopy = {
   statusUpdateFailed: string;
   cancel: string;
   back: string;
-  orderHours: string;
-  orderHoursAria: string;
   ownerRoleSwitch: string;
   roleClient: string;
   roleAdmin: string;
@@ -27,7 +25,6 @@ export type ClientCopy = {
   addToOrder: string;
   dishNotFound: string;
   unavailable: string;
-  removeUnavailable: string;
   emptyCart: string;
   forgotSomething: string;
   additionUnavailable: string;
@@ -74,10 +71,10 @@ export type ClientCopy = {
 const copy: Record<Locale, ClientCopy> = {
   ru: {
     brand: "Tako Lako — Грузинская кухня", loading: "Загрузка…", statusUpdateFailed: "Не удалось обновить статус заказа", cancel: "Отмена", back: "Назад",
-    orderHours: "Заказы", orderHoursAria: "Приём заказов", ownerRoleSwitch: "Переключение роли owner", roleClient: "Клиент", roleAdmin: "Админ", roleKitchen: "Кухня", roleCourier: "Курьер",
+    ownerRoleSwitch: "Переключение роли owner", roleClient: "Клиент", roleAdmin: "Админ", roleKitchen: "Кухня", roleCourier: "Курьер",
     addToCart: "В корзину", unitShort: "шт", combo: (index) => `Комбо ${index}`, orderLoading: "Загружаем заказ…", addition: "Дозаказ",
     toOrder: (number) => `К заказу #${number}`, timeRemaining: "Осталось", backToOrder: "Назад к заказу", add: "Добавить", positionsShort: "поз.", nothingSelected: "Ничего не выбрано", addToOrder: "Добавить к заказу",
-    dishNotFound: "Блюдо не найдено", unavailable: "Блюдо недоступно", removeUnavailable: "Удалить недоступное блюдо", emptyCart: "Корзина пуста",
+    dishNotFound: "Блюдо не найдено", unavailable: "Блюдо недоступно", emptyCart: "Корзина пуста",
     forgotSomething: "Забыли что-то?", additionUnavailable: "Дозаказ недоступен", canAddFor: "Можно добавить ещё", added: "Добавлено", addedAt: (time) => `Добавлено в ${time}`,
     receiving: "Получение", pickupAt: "Забрать", address: "Адрес", payment: "Оплата", delivery: "Доставка", pickup: "Самовывоз", cash: "Наличные", cashPickup: "Наличные при самовывозе", card: "Карта", paid: "Оплачено",
     pickupAccepted: (time) => `Принят · забрать в ${time}`, pickupReady: (time) => `Готов · ждём к ${time}`, pickupCompleted: "Заказ выдан", historyEmpty: "История пуста", showMore: "Показать ещё",
@@ -89,10 +86,10 @@ const copy: Record<Locale, ClientCopy> = {
   },
   sr: {
     brand: "Tako Lako — Gruzijska kuhinja", loading: "Učitavanje…", statusUpdateFailed: "Nije uspelo ažuriranje statusa porudžbine", cancel: "Otkaži", back: "Nazad",
-    orderHours: "Porudžbine", orderHoursAria: "Radno vreme za porudžbine", ownerRoleSwitch: "Promena owner uloge", roleClient: "Klijent", roleAdmin: "Admin", roleKitchen: "Kuhinja", roleCourier: "Kurir",
+    ownerRoleSwitch: "Promena owner uloge", roleClient: "Klijent", roleAdmin: "Admin", roleKitchen: "Kuhinja", roleCourier: "Kurir",
     addToCart: "U korpu", unitShort: "kom", combo: (index) => `Kombo ${index}`, orderLoading: "Učitavamo porudžbinu…", addition: "Dodatna porudžbina",
     toOrder: (number) => `Za porudžbinu #${number}`, timeRemaining: "Preostalo", backToOrder: "Nazad na porudžbinu", add: "Dodaj", positionsShort: "stav.", nothingSelected: "Ništa nije izabrano", addToOrder: "Dodaj porudžbini",
-    dishNotFound: "Jelo nije pronađeno", unavailable: "Jelo nije dostupno", removeUnavailable: "Ukloni nedostupno jelo", emptyCart: "Korpa je prazna",
+    dishNotFound: "Jelo nije pronađeno", unavailable: "Jelo nije dostupno", emptyCart: "Korpa je prazna",
     forgotSomething: "Nešto ste zaboravili?", additionUnavailable: "Dodatna porudžbina nije dostupna", canAddFor: "Možete dodati još", added: "Dodato", addedAt: (time) => `Dodato u ${time}`,
     receiving: "Preuzimanje", pickupAt: "Preuzeti", address: "Adresa", payment: "Plaćanje", delivery: "Dostava", pickup: "Lično preuzimanje", cash: "Gotovina", cashPickup: "Gotovina pri preuzimanju", card: "Kartica", paid: "PLAĆENO",
     pickupAccepted: (time) => `Prihvaćeno · preuzimanje u ${time}`, pickupReady: (time) => `Spremno · čekamo vas u ${time}`, pickupCompleted: "Porudžbina je preuzeta", historyEmpty: "Istorija je prazna", showMore: "Prikaži još",
@@ -104,10 +101,10 @@ const copy: Record<Locale, ClientCopy> = {
   },
   en: {
     brand: "Tako Lako — Georgian cuisine", loading: "Loading…", statusUpdateFailed: "Could not update the order status", cancel: "Cancel", back: "Back",
-    orderHours: "Orders", orderHoursAria: "Order hours", ownerRoleSwitch: "Switch owner role", roleClient: "Client", roleAdmin: "Admin", roleKitchen: "Kitchen", roleCourier: "Courier",
+    ownerRoleSwitch: "Switch owner role", roleClient: "Client", roleAdmin: "Admin", roleKitchen: "Kitchen", roleCourier: "Courier",
     addToCart: "Add to cart", unitShort: "pcs", combo: (index) => `Combo ${index}`, orderLoading: "Loading order…", addition: "Add to order",
     toOrder: (number) => `For order #${number}`, timeRemaining: "Time left", backToOrder: "Back to order", add: "Add", positionsShort: "items", nothingSelected: "Nothing selected", addToOrder: "Add to order",
-    dishNotFound: "Dish not found", unavailable: "Dish unavailable", removeUnavailable: "Remove unavailable dish", emptyCart: "Cart is empty",
+    dishNotFound: "Dish not found", unavailable: "Dish unavailable", emptyCart: "Cart is empty",
     forgotSomething: "Forgot something?", additionUnavailable: "Adding items is unavailable", canAddFor: "You can add items for", added: "Added", addedAt: (time) => `Added at ${time}`,
     receiving: "Receiving", pickupAt: "Collect at", address: "Address", payment: "Payment", delivery: "Delivery", pickup: "Pickup", cash: "Cash", cashPickup: "Cash at pickup", card: "Card", paid: "PAID",
     pickupAccepted: (time) => `Accepted · collect at ${time}`, pickupReady: (time) => `Ready · see you at ${time}`, pickupCompleted: "Order collected", historyEmpty: "History is empty", showMore: "Show more",

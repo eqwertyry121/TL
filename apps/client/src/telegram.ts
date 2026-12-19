@@ -80,13 +80,9 @@ export function telegramUser(): TelegramUserProfile | null {
   return telegram()?.initDataUnsafe?.user || null;
 }
 
-export function syncBackButton(route: Route, onBack: () => void): () => void {
+export function syncBackButton(_route: Route, onBack: () => void): () => void {
   const back = telegram()?.BackButton;
   if (!back) return () => undefined;
-  if (route.name === "menu") {
-    back.hide();
-    return () => undefined;
-  }
   back.show();
   back.onClick(onBack);
   return () => back.offClick(onBack);

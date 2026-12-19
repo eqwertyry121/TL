@@ -20,7 +20,7 @@ import (
 
 func TestOrderBlockPreservesHistoryAndRejectsNewOrdersAndAdditions(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 	st.EnablePersistentCityVerification()
 	if _, err := pool.Exec(ctx, `UPDATE app_settings SET cash_location_required=false, delivery_enabled=true`); err != nil {
@@ -39,7 +39,7 @@ func TestOrderBlockPreservesHistoryAndRejectsNewOrdersAndAdditions(t *testing.T)
 		if err != nil {
 			t.Fatalf("calculate order: %v", err)
 		}
-		return store.CreateOrderInput{CalculationToken: calc.Token, Address: "Test address", PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}
+		return store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation, CalculationToken: calc.Token, Address: "Test address", PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}
 	}
 	blockedInput := calculate(blocked)
 	additionInput := calculate(blockedAddition)

@@ -122,7 +122,7 @@ test("client day-off overlay lets customers browse the current menu without open
   const source = readSource("apps/client/src/App.tsx");
   const overlay = sliceBetween(source, "function DayOffOverlay(", "function ProfileBadge(");
 
-  assertIncludes(source, "const checkoutOpen = Boolean(data.runtime?.accepting_orders);");
+  assertIncludes(source, "const checkoutOpen = Boolean(data.runtime?.accepting_orders && (delivery ? data.runtime.delivery_enabled : data.runtime.pickup_enabled));");
   assertIncludes(source, "const [dayOffMenuVisible, setDayOffMenuVisible] = useState(false);");
   assertIncludes(source, "dayOffOverlayOpen={dayOffBlocked}");
   assertIncludes(overlay, "onViewMenu");
@@ -133,7 +133,7 @@ test("client day-off overlay lets customers browse the current menu without open
 test("the location holiday names the branch and can be dismissed", () => {
   const source = readSource("apps/client/src/App.tsx");
   assertIncludes(source, '["weekly_day_off", "location_day_off"]');
-  assertIncludes(source, 'location.code === "podbara" ? "Подбаре" : "Телепе"');
+  assertIncludes(source, 'Сегодня в Подбаре выходной');
   assertIncludes(source, '"Заказы не принимаем."');
   assertNotIncludes(source, 'className="next-opening"');
   assertNotIncludes(source, 'onClick={onChangeLocation}');

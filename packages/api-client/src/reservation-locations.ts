@@ -25,6 +25,7 @@ export function isComboCategory(id: string): boolean {
 }
 
 export function reservationLocationName(code: string, locale: string, name?: string): string {
+  if (code === "delivery") return locale === "ru" ? "Доставка" : locale === "sr" ? "Dostava" : "Delivery";
   if (code === "telep" && (!name || name === "Telep")) return locale === "ru" ? "Телеп" : "Telep";
   if (code === "podbara" && (!name || name === "Podbara")) return locale === "ru" ? "Подбара" : "Podbara";
   return name || code;

@@ -495,7 +495,8 @@ h2 {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: clamp(0.35rem, 1.6vw, 0.55rem);
   margin-top: .38rem;
 }
@@ -2864,4 +2865,94 @@ input,textarea {scroll-margin-block:5rem 8rem}
 @media(prefers-reduced-motion:no-preference){
  .sheet[open] {animation:openSheet 160ms ease-out}
  @keyframes openSheet {from{transform:translateY(1.5rem);opacity:.6}}
+}
+
+
+.service-home {
+  max-width: 34rem;
+  margin: auto;
+  padding: max(.5rem, env(safe-area-inset-top)) clamp(.85rem, 4vw, 1.5rem) var(--safe-bottom);
+  color: var(--accent);
+}
+.service-home header, .service-home button, .book-now, .switch-service span {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+.service-home header {
+  justify-content: space-between;
+  margin: .4rem 0 1rem;
+  font: bold 1.8rem var(--font-display);
+  letter-spacing: -.06em;
+}
+.service-home select {
+  border: 1px solid var(--line);
+  border-radius: 2rem;
+  background: var(--surface-solid);
+  font: 700 .85rem var(--font-body);
+  color: inherit;
+  min-height: 44px;
+  padding: 0 .7rem;
+}
+.service-home img {
+  display: block;
+  border-radius: 1.4rem;
+  width: 100%;
+  height: clamp(7rem, min(35svh, 65vw), 20rem);
+  object-fit: cover;
+}
+.service-home h1 {
+  font-size: clamp(1.77rem, 8vw, 2.5rem);
+  margin: clamp(1rem, 3.6svh, 2rem) 0 1rem;
+  line-height: 1.05;
+  letter-spacing: -.045em;
+}
+.service-home button {
+  width: 100%;
+  background: var(--surface-solid);
+  color: inherit;
+  text-align: left;
+  padding: 1.1rem clamp(.65rem, 3vw, 1rem);
+  border: 1px solid var(--line);
+  border-radius: 1.2rem;
+  margin: .7rem 0;
+}
+.service-home button:active, .book-now:active { background: var(--surface-soft) }
+.service-home svg {flex: none}
+.service-home button span {
+  flex: 1;
+  font-weight: 750;
+  font-size: clamp(1rem, 4.35vw, 1.17rem);
+  letter-spacing: -.025em;
+  color: var(--text);
+}
+.service-home small {
+  display: block;
+  min-height: 1.2em;
+  margin-top: .32rem;
+  font-size: .825rem;
+  letter-spacing: 0;
+  font-weight: 500;
+  color: var(--muted);
+}
+.switch-service {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  min-height: 44px;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+.switch-service small {font-size: .77rem; font-weight: 500}
+.book-now, .fee-progress {
+  color: var(--accent);
+  border-radius: 1rem;
+  background: var(--surface-soft);
+  padding: .85rem;
+  text-align: center;
+  font-weight: 700;
+  font-size: .92rem;
+  justify-content: center;
+  margin-bottom: .7rem;
 }

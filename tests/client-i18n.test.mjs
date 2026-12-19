@@ -21,11 +21,13 @@ test("client copy covers the primary customer flow in every locale", () => {
   }
 });
 
-test("pickup-only indication fits the header in all three languages", async () => {
-  const source = await readFile(new URL("../apps/client/src/App.tsx", import.meta.url), "utf8");
-  assert.match(source, /runtime\.accepting_orders && !runtime\.delivery_enabled && runtime\.pickup_enabled/);
-  for (const label of ["Только самовывоз", "Samo preuzimanje", "Pickup only"]) assert.ok(source.includes(label));
-  assert.doesNotMatch(source, /deliveryTemporarilyClosed/);
+test("both service choices, booking and fee progress are localized", async () => {
+  const screen = await readFile(new URL("../apps/client/src/ServiceChoice.tsx", import.meta.url), "utf8");
+  for (const label of [
+    "Самовывоз / бронь стола", "Забронировать стол", "До бесплатной доставки",
+    "Preuzimanje / rezervacija stola", "Rezerviši sto", "Do besplatne dostave",
+    "Pickup / book a table", "Book a table", "To free delivery",
+  ]) assert.ok(screen.includes(label), label);
 });
 
 test("shared menu portion labels follow the selected locale", () => {

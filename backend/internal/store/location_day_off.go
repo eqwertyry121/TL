@@ -62,9 +62,15 @@ func (s *Store) SettingsForLocationWithClosure(ctx context.Context, location str
 		return settings, err
 	}
 	var pickupOpen bool
-	err = s.pool.QueryRow(ctx, `SELECT manually_closed OR retired, pickup_open, address FROM reservation_locations WHERE code=$1`, location).Scan(&settings.LocationDayOff, &pickupOpen, &settings.PickupAddress)
+	err = s.pool.QueryRow(ctx, `SELECT manually_closed OR retired, pickup_open, address,
+		COALESCE((SELECT enabled FROM location_delivery_settings WHERE location_code=$1),$2)
+		FROM reservation_locations WHERE code=$1`, location, settings.DeliveryEnabled).Scan(&settings.LocationDayOff, &pickupOpen, &settings.PickupAddress, &settings.DeliveryEnabled)
 	settings.PickupEnabled = settings.PickupEnabled && pickupOpen
 	settings.PickupMapURL = mapURL(settings.PickupAddress)
+	if location == core.DeliveryLocation {
+		settings.PickupEnabled = false
+		settings.PickupAddress, settings.PickupMapURL = "", ""
+	}
 	return settings, err
 }
 

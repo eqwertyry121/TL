@@ -1,23 +1,21 @@
 import { useEffect, useState } from "react";
 import { CalendarClock, DoorClosed, DoorOpen } from "lucide-react";
 import { startVisiblePolling } from "@tk-delivery/api-client/polling";
-import type { ScheduleDay } from "@tk-delivery/api-client/generated";
+import type { ActiveLocationCode, ScheduleDay } from "@tk-delivery/api-client/generated";
 import type { AdminApi } from "./api";
 
-const code = "podbara";
-const name = "Подбара";
 
 type Hours = { schedule: ScheduleDay[]; manually_closed?: boolean };
 type Channel = "delivery" | "pickup" | "booking";
 const channels = [
-  ["delivery", "Доставка"],
+  ["delivery", "Приём заказов"],
   ["pickup", "Самовывоз"],
   ["booking", "Бронь"],
 ] as const;
 type ChannelSettings = Partial<Record<Channel, boolean>>;
 
 export function LocationOverview({
-  api,
+  api, code,
   withAuth,
   weekday,
   globalClosure,
@@ -26,6 +24,7 @@ export function LocationOverview({
   confirmClose,
 }: {
   api: AdminApi;
+  code: ActiveLocationCode;
   withAuth<T>(action: (token: string) => Promise<T>): Promise<T>;
   weekday: number;
   globalClosure: boolean;
@@ -33,6 +32,8 @@ export function LocationOverview({
   onSchedule(): void;
   confirmClose(name: string): Promise<boolean>;
 }) {
+  const delivery = code === "delivery";
+  const name = delivery ? "Доставка" : "Подбара";
   const [address, setAddress] = useState<string>();
   const [hours, setHours] = useState<Hours>();
   const [services, setServices] = useState<ChannelSettings>({});
@@ -49,10 +50,9 @@ export function LocationOverview({
           withAuth((token) => api.schedule(token, code)).then((value) => {
             if (!signal.aborted) setHours(value);
           }),
-          withAuth((token) => api.deliveryLocation(token, code)).then(({ enabled }) => {
+          delivery ? withAuth((token) => api.deliveryLocation(token, code)).then(({ enabled }) => {
             if (!signal.aborted) patchServices({ delivery: enabled });
-          }),
-          withAuth((token) => api.reservationLocations(token, signal)).then(({ locations }) => {
+          }) : withAuth((token) => api.reservationLocations(token, signal)).then(({ locations }) => {
             if (signal.aborted) return;
             const point = locations.find((item) => item.code === code);
             if (!point) throw new Error("Missing restaurant settings");
@@ -65,7 +65,7 @@ export function LocationOverview({
       15000,
       true,
     );
-  }, [api, busy, attempt]);
+  }, [api, busy, attempt, code]);
 
   function patchServices(patch: ChannelSettings) {
     setServices((current) => ({ ...current, ...patch }));
@@ -126,7 +126,7 @@ export function LocationOverview({
         <article className="location-card">
           <header>
             <h3>{name}</h3>
-            <p>{address || "Temerinska 44"}</p>
+            {!delivery && <p>{address || "Temerinska 44"}</p>}
           </header>
           <div className={`location-hours${off ? " is-off" : ""}`}>
             <CalendarClock size={20} aria-hidden="true" />
@@ -148,7 +148,7 @@ export function LocationOverview({
             <button type="button" onClick={onSchedule}>
               Изменить график
             </button>
-            <button
+            {(!delivery || closed) && <button
               type="button"
               className={closed ? "location-reopen" : "location-close"}
               disabled={busy || !hours}
@@ -160,10 +160,10 @@ export function LocationOverview({
                 <DoorClosed size={17} aria-hidden="true" />
               )}
               {closed ? "Открыть точку" : "Закрыть точку"}
-            </button>
+            </button>}
           </div>
           <div className="location-channels" aria-label={`Приём · ${name}`}>
-            {channels.map(([channel, label]) => {
+            {channels.filter(([channel]) => (channel === "delivery") === delivery).map(([channel, label]) => {
               const enabled = services[channel];
               return (
                 <button

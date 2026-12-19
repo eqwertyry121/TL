@@ -43,7 +43,7 @@ type Server struct {
 	logger             *slog.Logger
 	now                func() time.Time
 	publicCacheMu      sync.Mutex
-	runtimeCache       runtimeCacheEntry
+	runtimeCache       map[string]runtimeCacheEntry
 	menuCache          map[string]menuCacheEntry
 	publicCacheGroup   singleflight.Group
 	loadRuntime        func(context.Context) (core.Runtime, int, error)
@@ -381,10 +381,11 @@ func (s *Server) runtimePayload(ctx context.Context) (core.Runtime, int, error) 
 }
 
 func (s *Server) locationRuntime(ctx context.Context, code string) (runtimeCacheEntry, error) {
-	if _, err := core.LiveLocation(code); err != nil {
+	location, err := core.LiveLocation(code)
+	if err != nil {
 		return runtimeCacheEntry{}, err
 	}
-	return s.cachedRuntimePayload(ctx)
+	return s.runtimeForMenu(ctx, location)
 }
 
 func (s *Server) runtimePayloadForLocation(ctx context.Context, location string) (core.Runtime, int, error) {
@@ -395,17 +396,22 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 	if err != nil {
 		return core.Runtime{}, 0, err
 	}
+	if location == core.DeliveryLocation {
+		settings, err = s.store.ApplyLocationDeliverySettings(ctx, location, settings)
+		if err != nil {
+			return core.Runtime{}, 0, err
+		}
+	} else {
+		settings.DeliveryEnabled = false
+		settings.FlatDeliveryFeeMinor, settings.DeliveryMinimumOrderMinor = 0, 0
+	}
 	accept := core.CanAcceptOrder(now, settings)
 	scheduleDay := core.ScheduleDayAt(now, settings)
-	deliverySettings, err := s.store.ApplyLocationDeliverySettings(ctx, location, settings)
-	if err != nil {
-		return core.Runtime{}, 0, err
+	if location == core.DeliveryLocation && !settings.DeliveryEnabled {
+		accept.OK = false
+		accept.Reason = "delivery_disabled"
+		accept.NextOpening = time.Time{}
 	}
-	settings.DeliveryEnabled = deliverySettings.DeliveryEnabled && (!accept.OK || core.CanAcceptOrder(now, deliverySettings).OK)
-	settings.FlatDeliveryFeeMinor = deliverySettings.FlatDeliveryFeeMinor
-	settings.DeliveryMinimumOrderMinor = deliverySettings.DeliveryMinimumOrderMinor
-	settings.DeliveryMinLeadMinutes = deliverySettings.DeliveryMinLeadMinutes
-	settings.DeliveryLastTargetTime = deliverySettings.DeliveryLastTargetTime
 	settings.PickupLastTime = scheduleDay.CloseTime
 	payments := []string{}
 	if settings.CashEnabled {
@@ -433,6 +439,7 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 		DayOffBanner:              settings.DayOffBanner,
 		FlatDeliveryFeeMinor:      settings.FlatDeliveryFeeMinor,
 		DeliveryMinimumOrderMinor: settings.DeliveryMinimumOrderMinor,
+		DeliveryFreeFromMinor:     settings.DeliveryFreeFromMinor,
 		DeliveryEnabled:           settings.DeliveryEnabled,
 		Currency:                  settings.Currency,
 		EnabledPayments:           payments,
@@ -828,18 +835,26 @@ func (s *Server) publicBootstrapPayload(ctx context.Context, locale, location st
 }
 
 func (s *Server) cachedRuntimePayload(ctx context.Context) (runtimeCacheEntry, error) {
+	return s.runtimeForMenu(ctx, core.CurrentLocation)
+}
+func (s *Server) runtimeForMenu(ctx context.Context, location string) (runtimeCacheEntry, error) {
 	now := s.now()
 	s.publicCacheMu.Lock()
-	if !s.runtimeCache.expires.IsZero() && now.Before(s.runtimeCache.expires) {
-		entry := s.runtimeCache
+	if !s.runtimeCache[location].expires.IsZero() && now.Before(s.runtimeCache[location].expires) {
+		entry := s.runtimeCache[location]
 		s.publicCacheMu.Unlock()
 		addServerTiming(ctx, "cache", 0)
 		return entry, nil
 	}
 	s.publicCacheMu.Unlock()
 
-	value, err, _ := s.publicCacheGroup.Do("runtime", func() (any, error) {
+	value, err, _ := s.publicCacheGroup.Do("runtime-"+location, func() (any, error) {
 		loader := s.loadRuntime
+		if location == core.DeliveryLocation {
+			loader = func(ctx context.Context) (core.Runtime, int, error) {
+				return s.runtimePayloadForLocation(ctx, location)
+			}
+		}
 		if loader == nil {
 			loader = s.runtimePayload
 		}
@@ -854,7 +869,10 @@ func (s *Server) cachedRuntimePayload(ctx context.Context) (runtimeCacheEntry, e
 			expires:  s.now().Add(runtimeCacheTTL),
 		}
 		s.publicCacheMu.Lock()
-		s.runtimeCache = entry
+		if s.runtimeCache == nil {
+			s.runtimeCache = make(map[string]runtimeCacheEntry)
+		}
+		s.runtimeCache[location] = entry
 		s.publicCacheMu.Unlock()
 		return entry, nil
 	})
@@ -914,7 +932,7 @@ func (s *Server) cachedMenuPayload(ctx context.Context, locale, code string) (me
 func (s *Server) invalidatePublicCache() {
 	s.publicCacheMu.Lock()
 	defer s.publicCacheMu.Unlock()
-	s.runtimeCache = runtimeCacheEntry{}
+	s.runtimeCache = nil
 	s.menuCache = map[string]menuCacheEntry{}
 }
 
@@ -1198,6 +1216,7 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	order.DispatchAddress = ""
 	writeJSON(w, http.StatusCreated, order)
 }
 
@@ -1235,6 +1254,7 @@ func (s *Server) clientOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	order.DispatchAddress = ""
 	writeJSON(w, http.StatusOK, order)
 }
 
@@ -1280,6 +1300,7 @@ func (s *Server) addOrderItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	order.DispatchAddress = ""
 	writeJSON(w, http.StatusOK, order)
 }
 

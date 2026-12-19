@@ -138,6 +138,7 @@ type Settings struct {
 	DayOffBanner                  string        `json:"day_off_banner"`
 	FlatDeliveryFeeMinor          int           `json:"flat_delivery_fee_minor"`
 	DeliveryMinimumOrderMinor     int           `json:"delivery_minimum_order_minor"`
+	DeliveryFreeFromMinor         int           `json:"delivery_free_from_minor"`
 	DeliveryEnabled               bool          `json:"delivery_enabled"`
 	SupportText                   string        `json:"support_text"`
 	SupportPhone                  string        `json:"support_phone"`
@@ -183,6 +184,7 @@ type Runtime struct {
 	DayOffBanner              string    `json:"day_off_banner"`
 	FlatDeliveryFeeMinor      int       `json:"flat_delivery_fee_minor"`
 	DeliveryMinimumOrderMinor int       `json:"delivery_minimum_order_minor"`
+	DeliveryFreeFromMinor     int       `json:"delivery_free_from_minor"`
 	DeliveryEnabled           bool      `json:"delivery_enabled"`
 	Currency                  string    `json:"currency"`
 	EnabledPayments           []string  `json:"enabled_payments"`

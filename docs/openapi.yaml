@@ -57,7 +57,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [podbara]
+            enum: [podbara, delivery]
             default: podbara
       responses:
         "200":
@@ -99,7 +99,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [podbara]
+            enum: [podbara, delivery]
             default: podbara
       responses:
         "200":
@@ -128,7 +128,7 @@ paths:
                   type: string
                 location_code:
                   type: string
-                  enum: [podbara]
+                  enum: [podbara, delivery]
                   default: podbara
       responses:
         "200":
@@ -352,7 +352,7 @@ paths:
               properties:
                 menu_location_code:
                   type: string
-                  enum: [podbara]
+                  enum: [podbara, delivery]
                   default: podbara
                 fulfillment_type:
                   type: string
@@ -416,10 +416,10 @@ paths:
                 pickup_location_code:
                   type: string
                   enum: [podbara]
-                  description: Only podbara is active. For pickup, the location must match menu_location_code. Forbidden for delivery.
+                  description: Only Podbara offers pickup. For pickup, the location must match menu_location_code. Forbidden for delivery.
                 menu_location_code:
                   type: string
-                  enum: [podbara]
+                  enum: [podbara, delivery]
                   default: podbara
                   description: Must match the location used for the calculation token.
                 delivery_time_mode:
@@ -738,7 +738,7 @@ paths:
               properties:
                 location:
                   type: string
-                  enum: [podbara]
+                  enum: [podbara, delivery]
                 closed:
                   type: boolean
       responses:
@@ -960,7 +960,7 @@ paths:
               properties:
                 location:
                   type: string
-                  enum: [telep, podbara]
+                  enum: [telep, podbara, delivery]
                 status:
                   type: string
                   enum: [ACTIVE, NEW, OUT_FOR_DELIVERY, READY_FOR_PICKUP, READY, DELIVERED, CANCELLED, HISTORY]
@@ -1081,16 +1081,27 @@ components:
   schemas:
     DeliveryLocationSettings:
       type: object
-      required: [location, enabled, fee_minor, minimum_minor, prep_minutes, open_time, cutoff_time]
+      required: [location, enabled, fee_minor, minimum_minor, free_from_minor, dispatch_address, prep_minutes, open_time, cutoff_time]
       properties:
         location:
           type: string
-          enum: [podbara]
+          enum: [delivery]
+        preserve_enabled:
+          type: boolean
+          description: Keep the current switch state while saving pricing and address.
         enabled:
           type: boolean
         fee_minor:
           type: integer
           minimum: 0
+        dispatch_address:
+          type: string
+          maxLength: 240
+          description: Private courier collection address. Never included in client responses.
+        free_from_minor:
+          type: integer
+          minimum: 0
+          description: Inclusive free delivery threshold in whole RSD on the discounted subtotal. Zero disables the threshold.
         minimum_minor:
           type: integer
           minimum: 0
@@ -1593,10 +1604,10 @@ components:
     menuLocation:
       name: location
       in: query
-      description: Restaurant location. Only Podbara accepts new requests. Historical orders may reference Telep.
+      description: Podbara accepts pickup and bookings. The delivery kitchen only accepts delivery orders. Telep is retired.
       schema:
         type: string
-        enum: [podbara]
+        enum: [podbara, delivery]
         default: podbara
     id:
       name: id

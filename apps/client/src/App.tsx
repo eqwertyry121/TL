@@ -14,7 +14,9 @@ import { orderStatusText } from "./fixtures";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { CategoryBar, Sheet, useMenuPosition } from "./MenuNavigation";
-import { currentRestaurant as location } from "@tk-delivery/api-client/reservation-locations";
+import { ServiceChoice, deliveryTerms, services } from "./ServiceChoice";
+import type { ActiveLocationCode } from "@tk-delivery/api-client/generated";
+import { currentRestaurant } from "@tk-delivery/api-client/reservation-locations";
 import { termsVersion } from "./legal-version";
 import { money } from "./money";
 import { currentRoute, navigate, replaceRoute, routeFromStartParam, routeToHash } from "./route";
@@ -73,7 +75,24 @@ function isPublicInformationRoute(route: Route): boolean {
   return route.name === "terms" || route.name === "returns" || route.name === "privacy" || route.name === "support";
 }
 
+const deliveryKitchen = {code: "delivery", name: "Delivery", address: ""} as const;
+
+function initialService(): ActiveLocationCode | null {
+  const entry = initialClientRoute();
+  if (entry.name === "menu") return null;
+  if (entry.name !== "booking") {
+    try { if (sessionStorage.getItem("tk-service") === "delivery") return "delivery"; } catch {}
+  }
+  return "podbara";
+}
+
 export function App() {
+  const [service, setService] = useState(initialService);
+  function select(code: ActiveLocationCode | null) {
+    try { if (code) sessionStorage.setItem("tk-service",code); } catch {}
+    setService(code);
+    window.scrollTo(0,0);
+  }
   const [entryRoute, setEntryRoute] = useState<Route>(initialClientRoute);
   const [publicLocale, setPublicLocale] = useState(() => loadLocale(initialLocale()));
   const portal = isPortalPath() && !rawInitData();
@@ -91,10 +110,26 @@ export function App() {
       <PublicInformation route={entryRoute} locale={publicLocale} support="@Tako_Lako_N" />
     </Shell>;
   }
-  return <ClientMiniApp />;
+  if (!service && entryRoute.name === "menu") {
+    return <ServiceChoice locale={publicLocale} onLocale={next => {saveLocale(next); setPublicLocale(next)}} choose={select} />;
+  }
+  const code = entryRoute.name === "booking" ? "podbara" : service ?? "podbara";
+  return <ClientMiniApp key={code} location={code === "delivery" ? deliveryKitchen : currentRestaurant}
+    onSwitch={select} onChoose={() => {
+      history.replaceState(null, "", "#/");
+      setEntryRoute({name:"menu"});
+      setPublicLocale(loadLocale(initialLocale()));
+      select(null);
+    }} />;
 }
 
-function ClientMiniApp() {
+function ClientMiniApp({location,onChoose,onSwitch}: {
+  location: typeof currentRestaurant | typeof deliveryKitchen;
+  onChoose: () => void;
+  onSwitch: (code: ActiveLocationCode) => void;
+}) {
+  const delivery = location.code === "delivery";
+  const fulfillmentType: FulfillmentType = delivery ? "delivery" : "pickup";
   const api = useMemo(() => createApi(location.code), [location.code]);
   const [route, setRoute] = useState<Route>(initialClientRoute);
   const [locale, setLocale] = useState<Locale>(() => loadLocale(initialLocale()));
@@ -102,15 +137,8 @@ function ClientMiniApp() {
   const [cart, setCart] = useState<CartState>(() => loadCart(location.code));
   const [additionCart, setAdditionCart] = useState<CartState>({ version: 1, lines: {} });
   const [draft, setDraft] = useState<CheckoutDraft>(() => {
-    const stored = loadCheckoutDraft();
-    if (stored.pickupLocationCode !== location.code) {
-      return {
-        street: "", houseNumber: "", entrance: "", comment: "", pickupAt: "",
-        pickupLocationCode: location.code, fulfillmentType: "pickup",
-        deliveryTimeMode: "ASAP", deliveryRequestedAt: "",
-      };
-    }
-    return { ...stored, deliveryTimeMode: "ASAP", deliveryRequestedAt: "" };
+    const stored = loadCheckoutDraft(location.code);
+    return {...stored, pickupLocationCode: delivery ? "" : location.code, fulfillmentType, deliveryTimeMode:"ASAP",deliveryRequestedAt:""};
   });
   const [data, setData] = useState<AppData>(() => {
     const cached = loadCachedPublicData(locale, location.code);
@@ -121,7 +149,6 @@ function ClientMiniApp() {
   const [additionCalculation, setAdditionCalculation] = useState<Calculation | null>(null);
   const [verifiedContact, setVerifiedContact] = useState<VerifiedContact | null>(null);
   const [cashLocation, setCashLocation] = useState<CashLocationChallenge | null>(null);
-  const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>(() => draft.fulfillmentType || "pickup");
   const [pickupSlots, setPickupSlots] = useState<PickupSlots | null>(null);
   const [deliverySlots, setDeliverySlots] = useState<DeliverySlots | null>(null);
   const [slotError, setSlotError] = useState("");
@@ -146,7 +173,7 @@ function ClientMiniApp() {
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 	const [reservation, setReservation] = useState<Reservation | null>(null);
 	const [reservationLocations, setReservationLocations] = useState<ReservationLocation[]>([]);
-	const reservationLocation = location.code;
+	const reservationLocation = currentRestaurant.code;
 	const [reservationAvailability, setReservationAvailability] = useState<ReservationAvailability | null>(null);
 	const [reservationGuests, setReservationGuests] = useState(2);
 	const [reservationDay, setReservationDay] = useState("");
@@ -170,12 +197,15 @@ function ClientMiniApp() {
   const additionQuantity = availableAdditionLines.reduce((sum, line) => sum + line.quantity, 0);
   const subtotal = availableCartLines.reduce((sum, line) => sum + line.quantity * line.unitPriceMinor, 0);
   const additionSubtotal = availableAdditionLines.reduce((sum, line) => sum + line.quantity * line.unitPriceMinor, 0);
-  const total = subtotal;
-  const checkoutOpen = Boolean(data.runtime?.accepting_orders);
+  const threshold=data.runtime?.delivery_free_from_minor ?? 0;
+  const quotedFee = delivery && subtotal && (!threshold || subtotal < threshold) ? data.runtime?.flat_delivery_fee_minor ?? 0 : 0;
+  const total = subtotal + quotedFee;
+  const checkoutOpen = Boolean(data.runtime?.accepting_orders && (delivery ? data.runtime.delivery_enabled : data.runtime.pickup_enabled));
+  const previewOnly = delivery && !checkoutOpen;
   const activeOrder = data.orders.find((order) => !isTerminalOrderStatus(order.fulfillment_status));
   const allowConcurrentDevOrders = devSandbox && data.session?.telegram_user_id === 1048084234;
   const locationDayOff = isLocationDayOff(data.runtime);
-  const dayOffBlocked = isDayOffRuntime(data.runtime) && !dayOffMenuVisible && (locationDayOff
+  const dayOffBlocked = !delivery && isDayOffRuntime(data.runtime) && !dayOffMenuVisible && (locationDayOff
     ? ["menu", "cart", "checkout"].includes(route.name)
     : !isOwnerTelegramId(data.session?.telegram_user_id));
   const paymentMethods = useMemo(() => checkoutPaymentMethods(data.runtime?.enabled_payments || []), [data.runtime?.enabled_payments]);
@@ -190,6 +220,10 @@ function ClientMiniApp() {
       ? data.orders.find((order) => order.id === route.id)
     : undefined;
   const routedOrderId = route.name === "order" || route.name === "add" ? route.id : "";
+  useEffect(() => {
+    const code = routedOrder?.menu_location_code;
+    if (code && code !== "telep" && code !== location.code) onSwitch(code);
+  }, [routedOrder?.menu_location_code, location.code]);
   const routeOrderTerminal = routedOrder
     ? isFullOrder(routedOrder) && isTerminalOrderStatus(routedOrder.fulfillment_status)
     : false;
@@ -282,8 +316,9 @@ function ClientMiniApp() {
     const sheet = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (sheet) { sheet.close(); return; }
     if (confirmDialog) { closeConfirm(false); return; }
+    if (route.name === "menu") { if(!document.querySelector(".client-popover-layer")) onChoose(); return; }
     backToApp();
-  }), [route, confirmDialog]);
+  }), [route, confirmDialog,onChoose]);
 
   useEffect(() => {
     if (!menuVisible) window.scrollTo({ top: 0, behavior: "auto" });
@@ -327,12 +362,6 @@ function ClientMiniApp() {
   useEffect(() => {
     if (!isDayOffRuntime(data.runtime)) setDayOffMenuVisible(false);
   }, [data.runtime]);
-
-  useEffect(() => {
-    if (!inCart || !data.runtime || deliveryEnabled === data.runtime.pickup_enabled) return;
-    const next = deliveryEnabled ? "delivery" : "pickup";
-    if (fulfillmentType !== next) updateFulfillmentType(next);
-  }, [deliveryEnabled, data.runtime?.pickup_enabled, fulfillmentType, inCart]);
 
   useEffect(() => {
     if (!paymentMethods.includes(paymentMethod)) setPaymentMethod(paymentMethods[0] || "cash");
@@ -388,7 +417,7 @@ function ClientMiniApp() {
 
   useEffect(() => {
     if (!token || !checkoutSignature || restoredCheckoutSignature === checkoutSignature) return;
-    const progress = loadCheckoutProgress(checkoutSignature);
+    const progress = loadCheckoutProgress(checkoutSignature, location.code);
     setRestoredCheckoutSignature(checkoutSignature);
     if (!progress) return;
     setCalculation(progress.calculation);
@@ -401,7 +430,7 @@ function ClientMiniApp() {
         if (!current) return;
         if (next.status === "EXPIRED" || next.status === "USED") {
           setCashLocation(null);
-          saveCheckoutProgress(checkoutSignature, progress.calculation, null);
+          saveCheckoutProgress(checkoutSignature, progress.calculation, null, location.code);
           return;
         }
         setCashLocation(next);
@@ -412,7 +441,7 @@ function ClientMiniApp() {
 
   useEffect(() => {
     if (!checkoutSignature || restoredCheckoutSignature !== checkoutSignature) return;
-    saveCheckoutProgress(checkoutSignature, calculation, cashLocation);
+    saveCheckoutProgress(checkoutSignature, calculation, cashLocation, location.code);
   }, [checkoutSignature, restoredCheckoutSignature, calculation, cashLocation]);
 
   useEffect(() => {
@@ -571,7 +600,7 @@ function ClientMiniApp() {
     saveCart(next, location.code);
     setCalculation(null);
     setCashLocation(null);
-    clearCheckoutProgress();
+    clearCheckoutProgress(location.code);
     haptic();
   }
 
@@ -598,7 +627,7 @@ function ClientMiniApp() {
     saveCart(next, location.code);
     setCalculation(null);
     setCashLocation(null);
-    clearCheckoutProgress();
+    clearCheckoutProgress(location.code);
     haptic();
   }
 
@@ -631,7 +660,7 @@ function ClientMiniApp() {
     if (hasUnavailableLine) {
       setCalculation(null);
       setCashLocation(null);
-      clearCheckoutProgress();
+      clearCheckoutProgress(location.code);
     }
     if (!changed) return;
     setTermsAccepted(false);
@@ -640,7 +669,7 @@ function ClientMiniApp() {
     saveCart(next, location.code);
     setCalculation(null);
     setCashLocation(null);
-    clearCheckoutProgress();
+    clearCheckoutProgress(location.code);
   }, [cart.lines, itemLookup, !!data.runtime]);
 
   function updateDraft(patch: Partial<CheckoutDraft>) {
@@ -648,24 +677,24 @@ function ClientMiniApp() {
     latestDraft.current = next;
     if (patch.pickupAt) needsTimeChoice.current = false;
     setDraft(next);
-    saveCheckoutDraft(next);
+    saveCheckoutDraft(next,location.code);
     if (next.deliveryTimeMode !== draft.deliveryTimeMode || next.deliveryRequestedAt !== draft.deliveryRequestedAt) {
       setCalculation(null);
       setCashLocation(null);
-      clearCheckoutProgress();
+      clearCheckoutProgress(location.code);
     }
   }
 
-  function updateFulfillmentType(next: FulfillmentType) {
-    setFulfillmentType(next);
-    updateDraft({ fulfillmentType: next, pickupAt: next === "pickup" ? draft.pickupAt : "", deliveryTimeMode: "ASAP", deliveryRequestedAt: "" });
-    setCalculation(null);
-    setCashLocation(null);
-    clearCheckoutProgress();
-  }
-
   const activeCalc = useRef("");
-  activeCalc.current = fulfillmentType + checkoutCartKey;
+  activeCalc.current = fulfillmentType + checkoutCartKey + ":" + quotedFee;
+  useEffect(() => {
+    if (calculation && (!checkoutOpen || calculation.delivery_fee_minor !== quotedFee)) {
+      setCalculation(null);
+      setCashLocation(null);
+      setTermsAccepted(false);
+      clearCheckoutProgress(location.code);
+    }
+  }, [checkoutOpen,quotedFee,calculation]);
   async function calculate() {
     const signature=activeCalc.current;
     const request=++calcRequest.current;
@@ -689,6 +718,14 @@ function ClientMiniApp() {
       throw err;
     });
     if(!result || request!==calcRequest.current || signature!==activeCalc.current) return null;
+    if(result.delivery_fee_minor !== quotedFee) {
+      const runtime = await api.runtime();
+      if(request !== calcRequest.current || signature !== activeCalc.current) return null;
+      setData(previous => ({...previous, runtime}));
+      setTermsAccepted(false);
+      setCartNote(pricesChanged(locale));
+      return null;
+    }
     if(result.items.some(item=>item.unit_price_minor!==cart.lines[item.item_id]?.unitPriceMinor)){
       await refreshMenu();
       setCartNote(pricesChanged(locale));
@@ -699,6 +736,7 @@ function ClientMiniApp() {
     return result;
   }
 
+  const adding = useRef(false);
   const additionRequest = useRef(0);
   const additionKey = useRef("");
   additionKey.current = route.name === "add" ? route.id + additionSignature : "";
@@ -758,7 +796,7 @@ function ClientMiniApp() {
       setCashLocation(challenge);
       // Telegram may destroy the current WebView as soon as the bot chat opens.
       // Persist synchronously so the verified challenge can be restored on return.
-      saveCheckoutProgress(checkoutSignature, calc, challenge);
+      saveCheckoutProgress(checkoutSignature, calc, challenge, location.code);
       if (challenge.status !== "PENDING") return;
       if (challenge.bot_url) {
         openTelegramLink(challenge.bot_url);
@@ -794,7 +832,7 @@ function ClientMiniApp() {
       const next=repeatCart(order.items,categories);
       setCartNote(next.changed?pricesChanged(locale):"");
       setCart(next.cart);saveCart(next.cart,location.code);
-      setCalculation(null);setCashLocation(null);clearCheckoutProgress();setTermsAccepted(false);
+      setCalculation(null);setCashLocation(null);clearCheckoutProgress(location.code);setTermsAccepted(false);
       updateDraft({pickupAt:"",comment:""});
       navigate({name:"cart"});
     } catch(err){setError(errorText(err,locale))}
@@ -802,18 +840,13 @@ function ClientMiniApp() {
   }
 
   async function submitOrder() {
-    if (!token || submitting || submitLock.current || !calculation || !checkoutOpen || cartLines.length !== availableCartLines.length) return;
+    if (!token || submitting || submitLock.current || !calculation || !checkoutOpen || calculation.delivery_fee_minor !== quotedFee || cartLines.length !== availableCartLines.length) return;
     if (activeOrder && !allowConcurrentDevOrders) {
       setError(activeOrderExistsText(locale));
       replaceRoute({ name: "order", id: activeOrder.id });
       return;
     }
     const deliverySelected = fulfillmentType === "delivery";
-    const deliveryMinimum = data.runtime?.delivery_minimum_order_minor ?? 0;
-    if (deliverySelected && subtotal < deliveryMinimum) {
-      setError(deliveryMinimumText(locale, deliveryMinimum, subtotal));
-      return;
-    }
     if (deliverySelected && (!draft.street.trim() || !draft.houseNumber.trim())) {
       setError(checkoutCopy(locale).nextAddress);
       return;
@@ -874,7 +907,7 @@ function ClientMiniApp() {
       setCartNote("");
       updateDraft({pickupAt:"",comment:""});
       clearCart(location.code);
-      clearCheckoutProgress();
+      clearCheckoutProgress(location.code);
       resetPendingIdempotencyKey(location.code);
       setCart(loadCart(location.code));
       setCalculation(null);
@@ -886,7 +919,7 @@ function ClientMiniApp() {
       setError(errorText(err, locale));
       const code = typeof err === "object" && err && "code" in err ? String((err as { code: unknown }).code) : "";
       if (["CALCULATION_EXPIRED","ITEM_UNAVAILABLE","INVALID_QUANTITY","PRICE_CHANGED","MENU_CHANGED"].includes(code)){
-        setCalculation(null); clearCheckoutProgress();
+        setCalculation(null); clearCheckoutProgress(location.code);
         await refreshMenu().catch(()=>undefined);
       }
       if (!deliverySelected && (code === "PICKUP_SLOT_UNAVAILABLE" || code === "PICKUP_UNAVAILABLE")) {
@@ -916,11 +949,12 @@ function ClientMiniApp() {
   }
 
   async function submitAddition(order: Order) {
-    if (!token || additionSubmitting || !additionSignature) return;
+    if (!token || adding.current || additionSubmitting || !additionSignature) return;
     if (!order.can_add_items) {
       setError(additionBlockedText(order, locale));
       return;
     }
+    adding.current=true;
     setAdditionSubmitting(true);
     setError("");
     try {
@@ -949,6 +983,7 @@ function ClientMiniApp() {
         // Status refresh is best-effort after a failed addition.
       }
     } finally {
+      adding.current=false;
       setAdditionSubmitting(false);
     }
   }
@@ -1038,7 +1073,7 @@ function ClientMiniApp() {
 
   if (publicInformationRoute) {
     return (
-      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location}>
+      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChoose={onChoose}>
         <PublicInformation route={route} locale={locale} support={data.runtime?.support_text || "@Tako_Lako_N"} />
       </Shell>
     );
@@ -1046,12 +1081,12 @@ function ClientMiniApp() {
 
   const showCachedMenu = menuVisible && !!data.categories.length;
   if (loading && !data.runtime && !showCachedMenu) {
-    return <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} header={ui.brand}><div className="state">{ui.loading}</div></Shell>;
+    return <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} header={ui.brand} location={location} onChoose={onChoose}><div className="state">{ui.loading}</div></Shell>;
   }
 
   if (!data.runtime && !showCachedMenu) {
     return (
-      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} header={ui.brand}>
+      <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={0} header={ui.brand} location={location} onChoose={onChoose}>
         {devSandbox ? <DevSandboxUnavailable locale={locale} /> : <PublicBotLanding locale={locale} />}
       </Shell>
     );
@@ -1081,8 +1116,9 @@ function ClientMiniApp() {
     ) : inCart ? (
       <>
         {cartNote && cartLines.length>0 && <div role="status" className="notice">{cartNote}</div>}
+        {delivery && checkoutOpen && !!quotedFee && threshold > subtotal && <p role="status" className="fee-progress">{services(locale).left} · {money(threshold-subtotal)}</p>}
         <Cart lines={cartLines} itemLookup={itemLookup} locale={locale} onSetLine={setLine} onRemoveLine={removeCartLine} />
-        {cartLines.length > 0 && !token ? accountPrompt :
+        {previewOnly ? <button className="secondary full" onClick={onChoose}>{services(locale).change}</button> : cartLines.length > 0 && !token ? accountPrompt :
         activeOrder && !allowConcurrentDevOrders ? <ActiveOrderLock order={activeOrder} locale={locale} /> : !!cartLines.length && cartLines.length === availableCartLines.length && <Checkout
         lines={availableCartLines}
         draft={draft}
@@ -1099,7 +1135,6 @@ function ClientMiniApp() {
         onRetrySlots={() => setSlotRetry(value => value + 1)}
         deliverySlots={deliverySlots}
         deliveryTimingEnabled={deliveryTimingEnabled}
-        deliveryMinimumOrderMinor={data.runtime?.delivery_minimum_order_minor ?? 0}
         pickupAddress={data.runtime?.pickup_address || location.address}
         pickupMap={data.runtime?.pickup_map_url || ""}
         pickupEnabled={data.runtime?.pickup_enabled !== false}
@@ -1117,12 +1152,11 @@ function ClientMiniApp() {
         locationLoading={locationLoading}
         submitting={submitting}
         onDraft={updateDraft}
-        onFulfillmentType={updateFulfillmentType}
         onPaymentMethod={setPaymentMethod}
         onTermsAccepted={setTermsAccepted}
         onConfirmCashLocation={confirmCashLocation}
         onCalculate={calculate}
-        signature={checkoutCartKey}
+        signature={activeCalc.current}
         onSubmit={submitOrder}
       />}
       </>
@@ -1151,13 +1185,15 @@ function ClientMiniApp() {
 			/>
     ) : (
       <>
-        <Menu categories={data.categories} cart={cart} locale={locale} onSetLine={setLine} />
-        {route.name === "dish" && <Dish key={route.id} item={itemLookup.get(route.id)} line={cart.lines[route.id]} onSetLine={setLine} locale={locale} />}
+        {!delivery ? <a className="book-now" href="#/booking"><Icon name="store" size={21}/>{services(locale).book}<Icon name="chevron-right" size={17}/></a>
+          : checkoutOpen && <div className="fee-progress">{deliveryTerms(locale,data.runtime)}</div>}
+        <Menu preview={previewOnly} categories={data.categories} cart={cart} locale={locale} onSetLine={setLine} />
+        {route.name === "dish" && <Dish preview={previewOnly} key={route.id} item={itemLookup.get(route.id)} line={cart.lines[route.id]} onSetLine={setLine} locale={locale} />}
       </>
     );
 
   return (
-    <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location}>
+    <Shell locale={locale} route={route} onLocale={updateLocale} cartQuantity={cartQuantity} header={ui.brand} runtime={data.runtime} session={data.session} dayOffOverlayOpen={dayOffBlocked} onViewMenu={viewMenuDuringDayOff} location={location} onChoose={onChoose}>
       {error && (
         <div className="notice error">
           <Icon name="alert" size={18} />
@@ -1338,6 +1374,7 @@ function Shell({
   dayOffOverlayOpen = false,
   onViewMenu,
   location,
+  onChoose,
   onLocale,
 }: {
   children: React.ReactNode;
@@ -1350,6 +1387,7 @@ function Shell({
   dayOffOverlayOpen?: boolean;
   onViewMenu?: () => void;
   location?: RestaurantLocation;
+  onChoose?: () => void;
   onLocale: (locale: Locale) => void;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -1363,13 +1401,14 @@ function Shell({
     const close = () => {setLanguageOpen(false);setMoreOpen(false)};
     back.show();
     back.onClick(close);
-    return () => {back.offClick(close);back.hide()};
+    return () => back.offClick(close);
   }, [route, languageOpen, moreOpen]);
   const showLocale = isRoot || isPublicInformationRoute(route);
   useEffect(() => {setLanguageOpen(false); setMoreOpen(false)}, [route]);
   const noServices = runtime?.accepting_orders && !runtime.pickup_enabled && !runtime.delivery_enabled;
   const showClosedBanner = runtime && (!runtime.accepting_orders || noServices) && !dayOffOverlayOpen;
-  const branchHoliday = location && isLocationDayOff(runtime) ? location : undefined;
+  const delivery = location?.code === "delivery";
+  const branchHoliday = !delivery && location && isLocationDayOff(runtime) ? location : undefined;
   const orderHours = runtime?.order_open_time && runtime.order_cutoff_time
     ? `${runtime.order_open_time}–${runtime.order_cutoff_time}`
     : "";
@@ -1385,13 +1424,10 @@ function Shell({
               </button>
             )}
 
-            <div className="brand">
-              <strong>{isRoot ? "Tako Lako" : header.split(" — ")[0]}{devSandbox && <em className="dev-environment-badge">DEV</em>}</strong>
-              {isRoot && runtime && <span className="worktime" aria-label={copy.orderHoursAria}>
-                {runtime.accepting_orders && !runtime.delivery_enabled && runtime.pickup_enabled && <span>{locale === "ru" ? "Только самовывоз" : locale === "sr" ? "Samo preuzimanje" : "Pickup only"}</span>}
-                <strong>{orderHours}</strong>
-              </span>}
-            </div>
+            {isRoot && onChoose ? <button className="switch-service" onClick={onChoose} aria-label={services(locale).change}>
+              <span>{delivery ? services(locale).delivery : services(locale).area} <Icon name="chevron-down" size={16}/></span>
+              <small>{!delivery ? (runtime?.pickup_address || currentRestaurant.address) : runtime?.delivery_enabled ? orderHours : ""}</small>
+            </button> : <strong>{header.split(" — ")[0]}</strong>}
           </div>
           <div className="header-actions">
 			<div className="profile-actions">
@@ -1409,7 +1445,7 @@ function Shell({
             <Icon name="location" size={20} />
             <strong>{locationDayOffTitle(branchHoliday, locale)}</strong>
           </div>
-          : <div className="closed-banner">{noServices ? deliveryUnavailableText(locale, false) : checkoutClosedText(runtime, locale)}</div>)}
+          : <div className="closed-banner">{delivery && !runtime.delivery_enabled ? services(locale).closed : noServices ? checkoutCopy(locale).pickupLocationClosed : checkoutClosedText(runtime, locale)}</div>)}
         <nav className="nav">
           <a className={isRoot ? "active" : ""} href="#/">
             {t(locale, "menu")}
@@ -1420,9 +1456,7 @@ function Shell({
           <a className={route.name === "orders" ? "active" : ""} href="#/orders">
             {t(locale, "orders")}
           </a>
-          <a className={route.name === "booking" ? "active" : ""} href="#/booking">
-            {t(locale, "booking")}
-          </a>
+          {!isRoot && !delivery && <a className={route.name === "booking" ? "active" : ""} href="#/booking">{t(locale, "booking")}</a>}
         </nav>
         {isOwnerTelegramId(session?.telegram_user_id) && <OwnerRoleSwitch activeRole="CLIENT" locale={locale} />}
       </header>
@@ -1553,11 +1587,11 @@ function MenuPrice({ item }: { item: MenuItem }) {
   );
 }
 
-function Menu({ categories, cart, locale, onSetLine }: { categories: AppData["categories"]; cart: CartState; locale: Locale; onSetLine: (item: MenuItem, quantity: number) => void }) {
+function Menu({ preview, categories, cart, locale, onSetLine }: { preview: boolean; categories: AppData["categories"]; cart: CartState; locale: Locale; onSetLine: (item: MenuItem, quantity: number) => void }) {
   const copy = clientCopy(locale);
   const [comboIndex, setComboIndex] = useState(0);
-  const comboCategory = categories.find((category) => isComboCategory(category.id));
-  const regularCategories = categories.filter((category) => !isComboCategory(category.id));
+  const comboCategory = categories.find(category => isComboCategory(category.id) || /^(комбо|combo|kombo)/i.test(category.title));
+  const regularCategories = categories.filter(category => category !== comboCategory);
   const specials = regularCategories.flatMap(group=>group.items).filter(item=>item.discount_percent>0);
   const groups = [
     ...(comboCategory?.items.length ? [{ key:"combo", title:comboCategory.title, items:comboCategory.items, combo:true }] : []),
@@ -1606,7 +1640,7 @@ function Menu({ categories, cart, locale, onSetLine }: { categories: AppData["ca
                           <span>{localizedWeightText(item.weight_text, locale)}</span>
                           <MenuPrice item={item} />
                         </div>
-                        <div className="row-actions">
+                        {!preview && <div className="row-actions">
                           {qty > 0 ? (
                             <Qty value={qty} locale={locale} onMinus={() => onSetLine(item, qty <= minQuantity ? 0 : qty - 1)} onPlus={() => onSetLine(item, qty + 1)} />
                           ) : (
@@ -1614,7 +1648,7 @@ function Menu({ categories, cart, locale, onSetLine }: { categories: AppData["ca
                               {copy.addToCart}{minQuantity > 1 ? ` · ${minQuantity} ${copy.unitShort}` : ""}
                             </button>
                           )}
-                        </div>
+                        </div>}
                       </div>
                     </article>
                   );
@@ -1736,9 +1770,9 @@ function AddToOrder({
       <div className="bottom-action add-bottom-action">
         <div className="addition-total">
           <span>{lines.length ? `${lines.reduce((sum, line) => sum + line.quantity, 0)} ${copy.positionsShort}` : copy.nothingSelected}</span>
-          <strong>{money(amount)}</strong>
+          {calculation?.order_total_minor != null && <strong aria-live="polite">{t(locale,"total")} · {money(calculation.order_total_minor)}</strong>}
         </div>
-        <button className="primary full" disabled={!order.can_add_items || submitting || !lines.length} onClick={() => void onSubmit(order)}>
+        <button className="primary full" disabled={!order.can_add_items || submitting || !lines.length || !calculation} onClick={() => void onSubmit(order)}>
           {submitting ? "..." : `${copy.addToOrder} · ${money(amount)}`}
         </button>
       </div>
@@ -1746,7 +1780,7 @@ function AddToOrder({
   );
 }
 
-function Dish({ item, line, locale, onSetLine }: { item?: MenuItem; line?: CartLine; locale: Locale; onSetLine: (item: MenuItem, quantity: number) => void }) {
+function Dish({ preview, item, line, locale, onSetLine }: { preview: boolean; item?: MenuItem; line?: CartLine; locale: Locale; onSetLine: (item: MenuItem, quantity: number) => void }) {
   const [qty, setQty] = useState(line?.quantity || (item ? itemMinQuantity(item) : 1));
   if (!item) return <EmptyState title={clientCopy(locale).dishNotFound} locale={locale} />;
   const minQuantity = itemMinQuantity(item);
@@ -1759,7 +1793,7 @@ function Dish({ item, line, locale, onSetLine }: { item?: MenuItem; line?: CartL
       <div className="meta-row"><span>{localizedWeightText(item.weight_text, locale)}</span><MenuPrice item={item} /></div>
       {description && <p className="lead">{description}</p>}
       {item.allergen_text && <p>{locale==="ru"?"Аллергены":locale==="sr"?"Alergeni":"Allergens"} · {item.allergen_text}</p>}
-      <div className="bottom-action">
+      {!preview && <div className="bottom-action">
         <Qty value={qty} min={minQuantity} locale={locale} onMinus={() => setQty(Math.max(minQuantity, qty - 1))} onPlus={() => setQty(Math.min(99, qty + 1))} />
         <button className="primary" onClick={() => {
           onSetLine(item, qty);
@@ -1767,7 +1801,7 @@ function Dish({ item, line, locale, onSetLine }: { item?: MenuItem; line?: CartL
         }}>
           {line ? (locale==="ru"?"Сохранить":locale==="sr"?"Sačuvaj":"Save") : t(locale, "add")} · {money(item.price_minor * qty)}
         </button>
-      </div>
+      </div>}
     </div></Sheet>
   );
 }
@@ -1897,7 +1931,6 @@ function Checkout({
   onRetrySlots,
   deliverySlots,
   deliveryTimingEnabled,
-  deliveryMinimumOrderMinor,
   pickupAddress,
   pickupMap,
   pickupEnabled,
@@ -1915,7 +1948,6 @@ function Checkout({
   locationLoading,
   submitting,
   onDraft,
-  onFulfillmentType,
   onPaymentMethod,
   onTermsAccepted,
   onConfirmCashLocation,
@@ -1938,7 +1970,6 @@ function Checkout({
   onRetrySlots(): void;
   deliverySlots: DeliverySlots | null;
   deliveryTimingEnabled: boolean;
-  deliveryMinimumOrderMinor: number;
   pickupAddress: string;
   pickupMap: string;
   pickupEnabled: boolean;
@@ -1956,7 +1987,6 @@ function Checkout({
   locationLoading: boolean;
   submitting: boolean;
   onDraft: (patch: Partial<CheckoutDraft>) => void;
-  onFulfillmentType: (type: FulfillmentType) => void;
   onPaymentMethod: (method: Extract<PaymentMethod, "cash" | "crypto">) => void;
   onTermsAccepted: (accepted: boolean) => void;
   onConfirmCashLocation: () => Promise<void>;
@@ -1970,11 +2000,11 @@ function Checkout({
   const [attempt,retry]=useState(0);
   useEffect(()=>{
     setCalculationError("");
-    if (!signature || !checkoutOpen || calculation || (fulfillmentType==="delivery" ? !deliveryEnabled || subtotal<deliveryMinimumOrderMinor : !pickupEnabled)) return;
+    if (!signature || !checkoutOpen || calculation || (fulfillmentType==="delivery" ? !deliveryEnabled : !pickupEnabled)) return;
     let alive=true;
     const timer=setTimeout(()=>void onCalculate().catch(error=>{if(alive)setCalculationError(errorText(error,locale))}),180);
     return ()=>{alive=false;clearTimeout(timer)};
-  }, [signature,attempt,checkoutOpen,deliveryEnabled,pickupEnabled,deliveryMinimumOrderMinor,fulfillmentType,calculation]);
+  }, [signature,attempt,checkoutOpen,deliveryEnabled,pickupEnabled,fulfillmentType,calculation]);
 
   const deliverySelected = fulfillmentType === "delivery";
   const locationRequired = paymentMethod === "cash" && cashLocationRequired;
@@ -1991,19 +2021,17 @@ function Checkout({
   const timingCopy = deliveryTimingCopy(locale);
   const checkoutTotal = calculation?.total_minor ?? total;
   const deliverySubtotal = calculation?.subtotal_minor ?? subtotal;
-  const deliveryMinimumReady = !deliverySelected || deliverySubtotal >= deliveryMinimumOrderMinor;
+
   const fulfillmentAvailable = deliverySelected ? deliveryEnabled : pickupEnabled;
   const addressReady = !deliverySelected || Boolean(draft.street.trim() && draft.houseNumber.trim());
   const pickupTimeReady = deliverySelected || (pickupEnabled && !!pickupSlots?.slots.some(slot=>slot.pickup_at===draft.pickupAt));
   const pickupLocationReady = deliverySelected || pickupEnabled;
   const deliveryTimeReady = !deliverySelected || !deliveryTimingEnabled || Boolean(deliverySlots?.asap);
-  const canSubmit = !!calculation && paymentMethods.includes(paymentMethod) && checkoutOpen && !submitting && fulfillmentAvailable && deliveryMinimumReady && addressReady && locationVerified && pickupLocationReady && pickupTimeReady && deliveryTimeReady && termsAccepted;
+  const canSubmit = !!calculation && paymentMethods.includes(paymentMethod) && checkoutOpen && !submitting && fulfillmentAvailable && addressReady && locationVerified && pickupLocationReady && pickupTimeReady && deliveryTimeReady && termsAccepted;
   const checkoutHint = !checkoutOpen
     ? checkoutClosedLabel
     : !fulfillmentAvailable
-      ? deliveryUnavailableText(locale, pickupEnabled)
-    : !deliveryMinimumReady
-      ? deliveryMinimumText(locale, deliveryMinimumOrderMinor, deliverySubtotal)
+      ? checkoutClosedLabel
       : !addressReady
       ? copy.nextAddress
       : !pickupLocationReady
@@ -2020,18 +2048,8 @@ function Checkout({
   if (!lines.length) return <div className="state">{t(locale, "emptyCart")}</div>;
   return (
     <div className="page narrow checkout-page">
-      {!deliveryMinimumReady && (
-        <p className="checkout-minimum-note" role="status">
-          {deliveryMinimumText(locale, deliveryMinimumOrderMinor, deliverySubtotal)}
-        </p>
-      )}
       <div className="form checkout-section checkout-primary-section checkout-stage">
-        {deliveryEnabled && pickupEnabled ? (
-          <div className="fulfillment-selector"><div>
-            {(["pickup","delivery"] as const).map(mode=><button key={mode} type="button" className={fulfillmentType===mode?"active":""} aria-pressed={fulfillmentType===mode}
-              onClick={()=>{if(mode!==fulfillmentType) onFulfillmentType(mode)}}>{mode==="pickup"?copy.pickupTitle:copy.deliveryTitle}</button>)}
-          </div></div>
-        ) : <strong>{pickupEnabled ? copy.pickupTitle : deliveryEnabled ? copy.deliveryTitle : deliveryUnavailableText(locale,false)}</strong>}
+        <strong>{deliverySelected ? copy.deliveryTitle : copy.pickupTitle}</strong>
         {deliverySelected && deliveryEnabled && (
           <>
             <div className="address-grid main-address-grid">
@@ -2129,7 +2147,7 @@ function Checkout({
             </div>
           </div>
         )}
-        {checkoutTotal!==deliverySubtotal && <Totals subtotal={deliverySubtotal} total={checkoutTotal} locale={locale}/>}
+        {deliverySelected && <Totals subtotal={deliverySubtotal} total={checkoutTotal} locale={locale} delivery/>}
         {calculationError && <button className="secondary" onClick={()=>retry(n=>n+1)}>{calculationError} ↻</button>}
         <label className="terms-check">
           <input type="checkbox" checked={termsAccepted} onChange={(event) => onTermsAccepted(event.target.checked)} />
@@ -2432,6 +2450,7 @@ function timeHHMM(value: string): string {
 }
 
 function checkoutClosedText(runtime: Runtime | undefined, locale: Locale, location?: RestaurantLocation): string {
+  if(location?.code==="delivery" && !runtime?.delivery_enabled) return services(locale).closed;
   if (location && isLocationDayOff(runtime)) return locationDayOffTitle(location, locale);
   const openTime = runtime?.order_open_time;
   const cutoffTime = runtime?.order_cutoff_time;
@@ -2443,11 +2462,6 @@ function checkoutClosedText(runtime: Runtime | undefined, locale: Locale, locati
   return `Заказать можно с ${openTime} до ${cutoffTime}`;
 }
 
-function deliveryUnavailableText(locale: Locale, pickupEnabled: boolean): string {
-  if (locale === "en") return pickupEnabled ? "Delivery is temporarily unavailable. You can choose pickup." : "Delivery and pickup are temporarily unavailable.";
-  if (locale === "sr") return pickupEnabled ? "Dostava je trenutno nedostupna. Možete izabrati lično preuzimanje." : "Dostava i lično preuzimanje trenutno nisu dostupni.";
-  return pickupEnabled ? "Доставка временно недоступна. Можно оформить самовывоз." : "Доставка и самовывоз временно недоступны.";
-}
 
 function additionBlockedText(order: Order, locale: Locale): string {
   const copy = clientCopy(locale);
@@ -2518,7 +2532,7 @@ function OrderScreen({ order, locale, onAdd, onRepeat }: { onRepeat(order: Order
           )}
         </div>
       )}
-      {order.fulfillment_status === "NEW" && order.menu_location_code === location.code && (
+      {order.fulfillment_status === "NEW" && order.menu_location_code !== "telep" && (
         <div className={order.can_add_items ? "add-order-cta" : "add-order-cta disabled"}>
           <div>
             <strong>{order.can_add_items ? copy.forgotSomething : copy.additionUnavailable}</strong>
@@ -2540,7 +2554,7 @@ function OrderScreen({ order, locale, onAdd, onRepeat }: { onRepeat(order: Order
           </div>
         ))}
       </div>
-      <Totals subtotal={order.subtotal_minor} total={order.total_minor} locale={locale} />
+      <Totals delivery={order.fulfillment_type==="delivery"} subtotal={order.subtotal_minor} total={order.total_minor} locale={locale} />
       <div className="panel-list">
         <div className="split"><span>{copy.receiving}</span><strong>{fulfillmentText(order, locale)}</strong></div>
         {isTerminalOrderStatus(order.fulfillment_status) && order.fulfillment_type === "pickup" && <div className="split"><span>{copy.pickupAt}</span><strong>{formatPickupTime(order.pickup_at)}</strong></div>}
@@ -2548,7 +2562,7 @@ function OrderScreen({ order, locale, onAdd, onRepeat }: { onRepeat(order: Order
         <div className="split"><span>{copy.payment}</span><strong>{paymentStatusLabel(order, locale)}</strong></div>
       </div>
       <button className="secondary full" onClick={() => navigate({ name: "support" })}>{t(locale, "support")}</button>
-      {order.menu_location_code===location.code && isTerminalOrderStatus(order.fulfillment_status) && <button className="primary full" onClick={()=>onRepeat(order)}>{locale==="ru"?"Повторить заказ":locale==="sr"?"Ponovi porudžbinu":"Order again"}</button>}
+      {order.menu_location_code!=="telep" && isTerminalOrderStatus(order.fulfillment_status) && <button className="primary full" onClick={()=>onRepeat(order)}>{locale==="ru"?"Повторить заказ":locale==="sr"?"Ponovi porudžbinu":"Order again"}</button>}
     </div>
   );
 }
@@ -2806,8 +2820,8 @@ function Qty({ value, min = 0, locale, onMinus, onPlus }: { value: number; min?:
   );
 }
 
-function Totals({ subtotal, total, locale }: { subtotal: number; total: number; locale: Locale }) {
-  if (subtotal === total) {
+function Totals({ subtotal, total, locale, delivery }: { delivery?: boolean; subtotal: number; total: number; locale: Locale }) {
+  if (!delivery && subtotal === total) {
     return (
       <div className="totals single-total">
         <div><span>{t(locale, "total")}</span><strong>{money(total)}</strong></div>
@@ -2817,6 +2831,7 @@ function Totals({ subtotal, total, locale }: { subtotal: number; total: number; 
   return (
     <div className="totals">
       <div><span>{t(locale, "subtotal")}</span><strong>{money(subtotal)}</strong></div>
+      {delivery && <div><span>{services(locale).delivery}</span><strong>{total>subtotal ? money(total-subtotal) : services(locale).free}</strong></div>}
       <div><span>{t(locale, "total")}</span><strong>{money(total)}</strong></div>
     </div>
   );
@@ -3017,7 +3032,7 @@ function dayOffTitle(runtime: AppData["runtime"] | undefined, locale: Locale): s
 
 function locationDayOffTitle(location: RestaurantLocation, locale: Locale): string {
   const name = reservationLocationName(location.code, locale, location.name);
-  if (locale === "ru") return `Сегодня в ${location.code === "podbara" ? "Подбаре" : "Телепе"} выходной`;
+  if (locale === "ru") return "Сегодня в Подбаре выходной";
   if (locale === "sr") return `${name} danas ne radi`;
   return `${name} is closed today`;
 }
@@ -3065,38 +3080,13 @@ function activeOrderLockCopy(locale: Locale, order: OrderSummary): { eyebrow: st
 
 function sameRuntime(current: Runtime | null, incoming: Runtime): boolean {
   if (!current) return false;
-  return current.accepting_orders === incoming.accepting_orders
-    && current.reason === incoming.reason
-    && current.next_opening === incoming.next_opening
-    && current.day_off_banner === incoming.day_off_banner
-    && current.flat_delivery_fee_minor === incoming.flat_delivery_fee_minor
-    && current.delivery_minimum_order_minor === incoming.delivery_minimum_order_minor
-    && current.delivery_enabled === incoming.delivery_enabled
-    && current.currency === incoming.currency
-    && current.enabled_payments.join(",") === incoming.enabled_payments.join(",")
-    && current.supported_locales.join(",") === incoming.supported_locales.join(",")
-    && current.support_text === incoming.support_text
-    && current.terms_url === incoming.terms_url
-    && current.cash_location_required === incoming.cash_location_required
-    && current.cash_location_radius_meters === incoming.cash_location_radius_meters
-    && current.pickup_enabled === incoming.pickup_enabled
-    && current.pickup_address === incoming.pickup_address
-    && current.pickup_map_url === incoming.pickup_map_url
-    && current.pickup_min_lead_minutes === incoming.pickup_min_lead_minutes
-    && current.pickup_slot_minutes === incoming.pickup_slot_minutes
-    && current.pickup_last_time === incoming.pickup_last_time
-    && current.delivery_timing_enabled === incoming.delivery_timing_enabled
-    && current.delivery_min_lead_minutes === incoming.delivery_min_lead_minutes
-    && current.delivery_slot_minutes === incoming.delivery_slot_minutes
-    && current.delivery_last_target_time === incoming.delivery_last_target_time;
+  const comparable = ({ server_time, ...values }: Runtime) => JSON.stringify(values);
+  return comparable(current) === comparable(incoming);
 }
 
 function errorText(err: unknown, locale: Locale = "ru"): string {
   const code = typeof err === "object" && err && "code" in err ? String((err as { code: unknown }).code) : String((err as Error)?.message || err);
   const details = typeof err === "object" && err && "details" in err ? (err as { details?: Record<string, unknown> }).details : undefined;
-  if (code === "DELIVERY_MINIMUM_NOT_MET") {
-    return deliveryMinimumText(locale, Number(details?.minimum_order_minor || 2000), Number(details?.subtotal_minor || 0));
-  }
   if (code === "DELIVERY_SLOT_UNAVAILABLE" && typeof details?.next_available_at === "string") {
     const next = formatPickupTime(details.next_available_at);
     const delay = Number(details.queue_delay_minutes || 0);
@@ -3195,11 +3185,4 @@ function errorText(err: unknown, locale: Locale = "ru"): string {
   } satisfies Record<Locale, Record<string, string>>;
   const localeMessages: Record<string, string> = messages[locale];
   return localeMessages[code] || localeMessages.SERVER_UNAVAILABLE;
-}
-
-function deliveryMinimumText(locale: Locale, minimum: number, subtotal: number): string {
-  const remaining = Math.max(0, minimum - subtotal);
-  if (locale === "en") return `Delivery minimum is ${money(minimum)}. Add ${money(remaining)} more.`;
-  if (locale === "sr") return `Minimalna dostava je ${money(minimum)}. Dodajte još ${money(remaining)}.`;
-  return `Минимум для доставки — ${money(minimum)}. Добавьте ещё на ${money(remaining)}.`;
 }

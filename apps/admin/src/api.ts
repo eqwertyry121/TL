@@ -649,13 +649,15 @@ function demoApi(): AdminApi {
     async fulfillmentHealth() { return { locations: [] }; },
     async deliveryLocation(_token, code) {
       const settings = loadSettings();
+      if (code !== "delivery") throw apiError("INVALID_INPUT");
       return loadJSON<DeliveryLocationSettings>("tk-admin-delivery-" + code, {
-        location: code, enabled: code === "podbara" && settings.delivery_enabled,
-        fee_minor: settings.flat_delivery_fee_minor, minimum_minor: settings.delivery_minimum_order_minor,
-        prep_minutes: settings.delivery_min_lead_minutes, open_time: "10:00", cutoff_time: "21:00",
+        location: code, enabled: false, dispatch_address: "",
+        fee_minor: 500, minimum_minor: 0, free_from_minor: 3000,
+        prep_minutes: settings.delivery_min_lead_minutes, open_time: "00:00", cutoff_time: "23:59",
       });
     },
-    async updateDeliveryLocation(_token, input) {
+    async updateDeliveryLocation(_token, {preserve_enabled, ...input}) {
+      if (preserve_enabled) input.enabled = (await this.deliveryLocation(_token,input.location)).enabled;
       localStorage.setItem("tk-admin-delivery-" + input.location, JSON.stringify(input));
       saveSettings({...loadSettings(),delivery_enabled:input.enabled});
       return input;
@@ -1012,6 +1014,13 @@ function ensureDemoSeed(): void {
         if (!menu.items.some((entry) => entry.id === item.id)) menu.items.push(item);
       });
     localStorage.setItem(demoComboMenuMigrationKey, "1");
+  }
+  if (!menu.categories.some(c => c.location_code === "delivery")) {
+    const categories = menu.categories.filter(c => !c.archived && (c.location_code ?? "podbara") === "podbara");
+    const ids = new Set(categories.map(c => c.id));
+    menu.categories.push(...categories.map(c => ({...c, location_code:"delivery" as const, id:"delivery-" + c.id})));
+    menu.items.push(...menu.items.filter(i => ids.has(i.category_id) && !i.archived)
+      .map(i => ({...i, id:"delivery-" + i.id, category_id:"delivery-" + i.category_id})));
   }
   saveMenu(menu);
   if (!localStorage.getItem(demoSettingsKey)) saveSettings(seedSettings());
@@ -1468,7 +1477,7 @@ function seedSettings(): Settings {
     manual_day_off: false,
     day_off_banner: "ВЫХОДНОЙ",
     flat_delivery_fee_minor: 0,
-    delivery_minimum_order_minor: 2000,
+    delivery_minimum_order_minor: 0,
     support_text: "@Tako_Lako_N",
     support_phone: "",
     terms_url: "",
@@ -1826,7 +1835,7 @@ function loadSettings(): Settings {
   const normalized = {
     ...settings,
     flat_delivery_fee_minor: 0,
-    delivery_minimum_order_minor: settings.delivery_minimum_order_minor ?? 2000,
+    delivery_minimum_order_minor: settings.delivery_minimum_order_minor ?? 0,
     support_text: "@Tako_Lako_N",
     max_item_quantity: Math.max(settings.max_item_quantity || 0, 99),
     crypto_enabled: settings.crypto_enabled,

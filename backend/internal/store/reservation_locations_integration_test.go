@@ -28,7 +28,7 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 	}
 	// Restore the pre-063 schema while retaining a real legacy reservation.
 	_, err = pool.Exec(ctx, `
-		DELETE FROM restaurant_schedule WHERE location_code='podbara';
+		DELETE FROM restaurant_schedule WHERE location_code IN ('podbara','delivery');
 		ALTER TABLE restaurant_schedule DROP CONSTRAINT restaurant_schedule_pkey,
 			DROP COLUMN location_code, ADD PRIMARY KEY (day_of_week);
 		DROP TABLE reservation_location_schedule;
@@ -42,7 +42,7 @@ func TestReservationLocationMigrationPreservesExistingBookings(t *testing.T) {
 			DROP CONSTRAINT reservations_guests_check,
 			ADD CONSTRAINT reservations_guests_check CHECK (guests BETWEEN 1 AND 20);
 		DROP TABLE reservation_locations;
-		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql', '068_location_business_schedule.sql', '070_location_day_off.sql', '071_persistent_location_closure.sql','072_podbara.sql');
+		DELETE FROM schema_migrations WHERE version IN ('063_reservation_locations.sql', '064_reservation_management.sql', '066_pickup_location_open.sql', '068_location_business_schedule.sql', '070_location_day_off.sql', '071_persistent_location_closure.sql','072_podbara.sql','073_delivery_kitchen.sql');
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestLocationClosurePersistsUntilReopened(t *testing.T) {
 	if err := st.SetLocationDayOff(ctx, client, "podbara", true, now); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("client can close a location: %v", err)
 	}
-	if err := st.SetLocationDeliveryEnabled(ctx, admin, "podbara", true); err != nil {
+	if err := st.SetLocationDeliveryEnabled(ctx, admin, "delivery", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetLocationDayOff(ctx, admin, "podbara", true, now); err != nil {
@@ -77,9 +77,9 @@ func TestLocationClosurePersistsUntilReopened(t *testing.T) {
 	if err != nil || len(pickup.Slots) != 0 {
 		t.Fatalf("closed location has pickup slots: %+v, %v", pickup, err)
 	}
-	delivery, err := st.DeliverySlotsForLocation(ctx, client, now, "podbara")
-	if err != nil || delivery.ASAP != nil {
-		t.Fatalf("closed location has delivery slots: %+v, %v", delivery, err)
+	delivery, err := st.DeliverySlotsForLocation(ctx, client, now, "delivery")
+	if err != nil || delivery.ASAP == nil {
+		t.Fatalf("closing Podbara stopped independent delivery: %+v, %v", delivery, err)
 	}
 	telep, err := st.PickupSlotsForLocation(ctx, client, now, "telep")
 	if err != nil || len(telep.Slots) == 0 {
@@ -107,7 +107,7 @@ func TestLocationClosurePersistsUntilReopened(t *testing.T) {
 	if err := st.SetLocationDayOff(ctx, admin, "podbara", false, tomorrow); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err = st.DeliverySlotsForLocation(ctx, client, tomorrow, "podbara")
+	delivery, err = st.DeliverySlotsForLocation(ctx, client, tomorrow, "delivery")
 	if err != nil || delivery.ASAP == nil {
 		t.Fatalf("reopening changed the delivery preference: %+v, %v", delivery, err)
 	}

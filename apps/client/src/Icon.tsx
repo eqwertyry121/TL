@@ -1,4 +1,6 @@
 type IconName =
+  | "delivery"
+  | "store"
   | "alert"
   | "arrow-left"
   | "check"
@@ -7,7 +9,6 @@ type IconName =
   | "location"
   | "minus"
   | "more"
-  | "phone"
   | "plus"
   | "receipt"
   | "cart"
@@ -20,6 +21,8 @@ type Props = {
 };
 
 const paths: Record<IconName, string[]> = {
+  delivery: ["M2 5h12v12H8M2 17h2M14 9h4l4 5v3h-2m-4 0h-2M1 9h7m-6 4h4","M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0m12 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0"],
+  store: ["M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0M9 10l1-6m5 6-1-6M5 13v7h14v-7M10 20v-5h4v5"],
   alert: ["M12 8v4", "M12 16h.01", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"],
   "arrow-left": ["m15 18-6-6 6-6", "M9 12h12"],
   check: ["m5 12 4 4L19 6"],
@@ -28,7 +31,6 @@ const paths: Record<IconName, string[]> = {
   location: ["M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z", "M12 10h.01"],
   minus: ["M5 12h14"],
   more: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
-  phone: ["M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8 9a16 16 0 0 0 7 7l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2Z"],
   plus: ["M12 5v14", "M5 12h14"],
   receipt: ["M6 2h12v20l-3-2-3 2-3-2-3 2V2Z", "M9 7h6", "M9 11h6"],
   cart: ["M3 3h2l2.4 11.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 7H6", "M10 21h.01", "M18 21h.01"],

@@ -63,6 +63,25 @@ test("default Podbara never reuses the retired cart or menu", () => {
   } finally { env.restore(); }
 });
 
+test("delivery and restaurant have separate menus, carts and session drafts", () => {
+  const env = installLocalStorage();
+  try {
+    for (const service of ["delivery","podbara"]) {
+      saveCart({version:1,lines:{ [service]: {itemId: service} }},service);
+      saveCheckoutDraft({...loadCheckoutDraft(service), comment:service},service);
+      saveCachedPublicData("ru",15,[{id:service}],service);
+    }
+    for (const service of ["delivery","podbara"]) {
+      assert.equal(loadCheckoutDraft(service).comment, service);
+      assert.equal(loadCachedPublicData("ru",service).categories[0].id,service);
+      assert.deepEqual(Object.keys(loadCart(service).lines),[service]);
+    }
+    clearCart("delivery");
+    assert.deepEqual(loadCart("delivery").lines,{});
+    assert.ok(loadCart("podbara").lines.podbara);
+  } finally { env.restore(); }
+});
+
 test("public menu cache safely removes corrupt, old-schema and expired entries", () => {
   const env = installLocalStorage();
   try {
@@ -133,8 +152,10 @@ test("client storage helpers survive unavailable browser storage", () => {
 
 function installLocalStorage() {
   const previous = globalThis.localStorage;
-  const values = new Map();
-  globalThis.localStorage = {
+  const session = globalThis.sessionStorage;
+  const makeStorage = () => {
+    const values = new Map();
+    return {
     getItem(key) {
       return values.has(key) ? values.get(key) : null;
     },
@@ -147,9 +168,14 @@ function installLocalStorage() {
     clear() {
       values.clear();
     },
+    };
   };
+  globalThis.localStorage = makeStorage();
+  globalThis.sessionStorage = makeStorage();
   return {
     restore() {
+      if (session === undefined) delete globalThis.sessionStorage;
+      else globalThis.sessionStorage = session;
       if (previous === undefined) {
         delete globalThis.localStorage;
       } else {
