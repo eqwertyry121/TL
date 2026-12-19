@@ -88,6 +88,7 @@ test("changing guest count or refreshing availability never silently moves a boo
     const selected = bookingDate(monday.date, days);
     assert.equal(selected, monday.date);
     const shown = bookingDays(days, selected);
+    assert.deepEqual(shown.map(day => day.date), days.length ? [sunday.date, monday.date] : [monday.date]);
     assert.deepEqual(shown.find(d => d.date === selected)?.minutes, days.includes(monday) ? [735] : []);
     assert.equal(shown.some(d => d.date === sunday.date), days.includes(sunday));
   }

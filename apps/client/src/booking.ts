@@ -11,7 +11,8 @@ export function bookingDate(current: string, days: Days) {
 export function bookingDays(days: Days, date: string) {
   const visible = days.filter(day => day.minutes.length || day.date === date);
   if (date && !visible.some(day => day.date === date)) {
-    visible.unshift({ date, hours: [], minutes: [] });
+    visible.push({ date, hours: [], minutes: [] });
+    visible.sort((a, b) => a.date.localeCompare(b.date));
   }
   return visible;
 }
