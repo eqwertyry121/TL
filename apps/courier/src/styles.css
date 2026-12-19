@@ -1265,3 +1265,8 @@ main {min-height:52vh}
 .client-contact button {flex:1 1 13rem; min-height:44px; padding:.5rem; background:#f4e8d9; color:var(--color-primary); border:0; border-radius:.8rem; font-size:.91rem; font-weight:700}
 .client-contact button:first-of-type {background:var(--color-primary); color:var(--color-surface)}
 .client-contact button:active {opacity:.8}
+
+.courier-auth {margin:var(--page-pad); padding:1.25rem; background:var(--color-surface); border-radius:var(--radius-md)}
+.courier-auth h2 {margin:0; text-transform:none; font-size:1.3rem; letter-spacing:normal}
+.courier-auth p {line-height:1.45}
+.courier-auth button {min-height:46px; width:100%; background:var(--color-primary); color:var(--color-surface); font-weight:700; border:0; border-radius:var(--radius-sm)}

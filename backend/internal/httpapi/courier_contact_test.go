@@ -88,7 +88,8 @@ func TestCourierContactBotAPI(t *testing.T) {
 				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(raw))}, nil
 			})}
 			result := s.contactThroughBot(context.Background(), courier, customer, tc.action)
-			if result.Status != tc.wantStatus || (result.BotURL == "https://t.me/test_client_bot") != (tc.wantStatus == "sent") {
+			wantBotLink := tc.action == "profile" && tc.wantStatus != "unavailable"
+			if result.Status != tc.wantStatus || (result.BotURL == "https://t.me/test_client_bot") != wantBotLink {
 				t.Fatalf("result: %+v", result)
 			}
 			wantSends := 1

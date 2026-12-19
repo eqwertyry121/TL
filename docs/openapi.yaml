@@ -590,6 +590,7 @@ paths:
                   bot_url:
                     type: string
                     format: uri
+                    description: Open the client bot to see the sent profile button or start the bot before retrying a failed dispatch.
         "403":
           description: Requires active courier role.
         "409":

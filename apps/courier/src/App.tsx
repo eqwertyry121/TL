@@ -106,7 +106,7 @@ export function App() {
       setOrders(response.orders);
       if (response.orders.some((order) => order.courier_started_at)) setActiveLane("now");
       lastUpdatedRef.current = new Date();
-    }).catch(() => setOffline(true));
+    }).catch(() => { if (!stopped) setOffline(true); });
     return () => {
       stopped = true;
     };
@@ -207,6 +207,21 @@ export function App() {
       actionLock.current = false;
       setBusy("");
     }
+  }
+
+  if (offline && !token && api.mode === "real" && import.meta.env.VITE_APP_ENV === "production" && !window.Telegram?.WebApp?.initData) {
+    return (
+      <main className="app">
+        <header className="header"><h1>Курьер{devSandbox && " DEV"}</h1></header>
+        <section className="courier-auth">
+          <h2>Откройте раздел через Telegram</h2>
+          <p>{devSandbox
+            ? "Отправьте боту Tako Lako команду /dev и выберите «Курьер» в тестовом приложении."
+            : "Войдите в Telegram с рабочего аккаунта и откройте раздел «Курьер» в Tako Lako."}</p>
+          <button type="button" onClick={() => window.location.reload()}>Повторить вход</button>
+        </section>
+      </main>
+    );
   }
 
   return (
@@ -379,8 +394,8 @@ function ClientContact({ order, onContact }: { order: Order; onContact: ContactC
     setError("");
     try {
       const reply = await onContact(order, action);
-      if (reply.status === "failed") {
-        setError("Бот не смог отправить сообщение. Попробуйте другой способ связи.");
+      if (reply.status === "failed" && action === "request") {
+        setError("Бот не смог написать клиенту. Если есть номер телефона, позвоните ему.");
       } else {
         setResult(reply);
       }
@@ -400,14 +415,17 @@ function ClientContact({ order, onContact }: { order: Order; onContact: ContactC
     requested: "Бот попросил клиента написать вам в Telegram.",
     username_requested: "Бот попросил клиента задать @username и снова открыть приложение.",
     preview: "Тестовый заказ. Сообщения не отправляются.",
-    failed: "",
+    failed: "Откройте бота и нажмите «Запустить», если есть такая кнопка. Через минуту запросите профиль ещё раз.",
   }[result.status];
   const done = result && ["requested", "username_requested", "preview"].includes(result.status);
   return (
     <div className="client-contact" onPointerDown={event => event.stopPropagation()}>
       <div role="status">{pending ? "Отправляем…" : error || hint}</div>
       {result?.bot_url && <button type="button" onClick={() => openTelegramLink(result.bot_url!)}>Открыть бота</button>}
-      {!result && <button type="button" disabled={!!pending} onClick={() => void contact("profile")}>Получить профиль в боте</button>}
+      {(!result || result.status === "failed") &&
+        <button type="button" disabled={!!pending} onClick={() => void contact("profile")}>
+          {result ? "Запросить профиль ещё раз" : "Получить профиль в боте"}
+        </button>}
       {!done && <button type="button" disabled={!!pending} onClick={() => void contact("request")}>Попросить клиента написать</button>}
     </div>
   );

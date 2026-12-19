@@ -141,7 +141,8 @@ func (s *Server) contactThroughBot(ctx context.Context, courier core.Session, cl
 	}
 	messageID, err := s.sendClientBotMessage(ctx, to, text, keyboard)
 	if err != nil || messageID <= 0 {
-		return contactResult{Status: "failed"}
+		// A courier who hasn't started the client bot can open it and retry.
+		result.Status = "failed"
 	}
 	return result
 }
