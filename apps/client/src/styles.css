@@ -2847,8 +2847,13 @@ input,textarea {scroll-margin-block:5rem 8rem}
 }
 .destinations span { display:grid; gap:.42rem }
 .destinations strong {
-  font: bold clamp(1.27rem,6vw,2rem)/1.1 var(--font-display);
+  font: bold clamp(1.36rem,6.5vw,2rem)/1.1 var(--font-display);
   letter-spacing: -.042em;
+}
+.destinations b {
+  font-size: clamp(1.05rem, 4.6vw, 1.3rem);
+  line-height: 1.2;
+  color: var(--text);
 }
 .destinations small {
   font-size: clamp(.81rem,3.5vw,.96rem);

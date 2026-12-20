@@ -10,15 +10,17 @@ import { money } from "./money";
 import { telegram } from "./telegram";
 import type { Locale } from "./types";
 
+const restaurantAddress = "Temerinska 44";
+
 const labels = {
-  ru: ["Подбара", "Пока не принимаем заказы", "Доставка бесплатная от", "До бесплатной доставки", "Бесплатно", "Выбрать дату и время"],
-  sr: ["Podbara", "Trenutno ne primamo porudžbine", "Besplatna dostava od", "Do besplatne dostave", "Besplatno", "Izaberite datum i vreme"],
-  en: ["Podbara", "Not taking orders right now", "Free delivery from", "To free delivery", "Free", "Choose a date and time"],
+  ru: ["Пока не принимаем заказы", "Доставка бесплатная от", "До бесплатной доставки", "Бесплатно"],
+  sr: ["Trenutno ne primamo porudžbine", "Besplatna dostava od", "Do besplatne dostave", "Besplatno"],
+  en: ["Not taking orders right now", "Free delivery from", "To free delivery", "Free"],
 };
 
 export function services(locale: Locale) {
-  const [area, closed, freeFrom, left, free, chooseTime] = labels[locale];
-  return { area, closed, freeFrom, left, free, chooseTime };
+  const [closed, freeFrom, left, free] = labels[locale];
+  return { closed, freeFrom, left, free };
 }
 
 export function deliveryTerms(locale: Locale, runtime?: Runtime | null, showRate = false) {
@@ -46,11 +48,10 @@ export function ServiceTabs({ locale, active, runtime }: {
   runtime?: Runtime;
 }) {
   const copy = clientCopy(locale);
-  const text = services(locale);
   const tabs = [
     ["delivery", copy.delivery, deliveryTerms(locale, runtime), "delivery"],
-    ["pickup", copy.pickup, text.area + " · Temerinska 44", "store"],
-    ["booking", t(locale, "booking"), text.chooseTime, "calendar"],
+    ["pickup", copy.pickup, restaurantAddress, "store"],
+    ["booking", t(locale, "booking"), restaurantAddress, "calendar"],
   ] as const;
   return (
     <nav className={active ? "nav" : "destinations"}>
@@ -60,7 +61,7 @@ export function ServiceTabs({ locale, active, runtime }: {
             <Icon className="service-symbol" name={icon} size={26}/>
             <span>
               <strong>{label}</strong>
-              <small>{hint}</small>
+              {key === "delivery" ? <small>{hint}</small> : <b>{hint}</b>}
             </span>
             <Icon name="chevron-right" size={20}/>
           </>}

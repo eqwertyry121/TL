@@ -39,6 +39,10 @@ test("the three service tabs and delivery fee are localized", async () => {
   assert.doesNotMatch(tabs, /<img|feast|family-box|Самовывоз \/ бронь стола/);
   assert.match(home, /className="feast" aria-hidden="true"/);
   assert.ok(screen.includes("Доставка бесплатная от"));
+  assert.match(tabs, /const restaurantAddress = "Temerinska 44"/);
+  for (const key of ["pickup", "booking"]) {
+    assert.ok(tabs.split("\n").some(line => line.includes(`["${key}",`) && line.includes("restaurantAddress")));
+  }
 });
 
 test("service links open the right menu and preserve context on detail screens", () => {
