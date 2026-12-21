@@ -1172,13 +1172,13 @@ func clientText(publicNumber int, template string, locale string) string {
 	}
 	switch template {
 	case "client_order_out_for_delivery":
-		return localizedOrderText(publicNumber, locale, "Заказ #%d готов и ждёт курьера.", "Porudžbina #%d je spremna i čeka dostavljača.", "Order #%d is ready and awaiting the courier.")
+		return localizedOrderText(publicNumber, locale, "Заказ №%d передан курьеру.", "Porudžbina #%d je predata dostavljaču.", "Order #%d has been handed to the courier.")
 	case "client_courier_started":
 		return localizedOrderText(publicNumber, locale, "Курьер уже везёт заказ #%d.", "Dostavljač je krenuo sa porudžbinom #%d.", "Order #%d is on its way.")
 	case "client_order_ready_for_pickup":
 		return localizedOrderText(publicNumber, locale, "Заказ #%d готов к самовывозу. Можно забирать.", "Porudžbina #%d je spremna za preuzimanje.", "Order #%d is ready for pickup.")
 	case "client_order_delivered":
-		return localizedOrderText(publicNumber, locale, "Заказ #%d доставлен. Спасибо!", "Porudžbina #%d je dostavljena. Hvala!", "Order #%d has been delivered. Thank you!")
+		return localizedOrderText(publicNumber, locale, "Заказ №%d доставлен. Приятного аппетита!", "Porudžbina #%d je dostavljena. Prijatno!", "Order #%d has been delivered. Enjoy your meal!")
 	case "client_order_pickup_completed":
 		return localizedOrderText(publicNumber, locale, "Заказ #%d выдан. Спасибо!", "Porudžbina #%d je preuzeta. Hvala!", "Order #%d has been picked up. Thank you!")
 	default:

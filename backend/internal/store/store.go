@@ -3863,27 +3863,23 @@ func (s *Store) ResendOrderNotification(ctx context.Context, sess core.Session, 
 		return core.ErrForbidden
 	}
 	recipient = safe(recipient)
-	if recipient != "client" && recipient != "courier" {
+	if recipient == "courier" {
+		return core.ErrOrderStatusConflict
+	}
+	if recipient != "client" {
 		return core.ErrInvalidInput
 	}
 	template := "client_order_status"
-	if recipient == "courier" {
-		template = "courier_ready_order"
-	}
 	reason = safe(reason)
 	if !optionalText(reason, maxReasonLength) {
 		return core.ErrInvalidInput
 	}
-	var status core.FulfillmentStatus
-	var fulfillmentType core.FulfillmentType
-	if err := s.pool.QueryRow(ctx, `SELECT fulfillment_status, fulfillment_type FROM orders WHERE id=$1`, orderID).Scan(&status, &fulfillmentType); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return core.ErrInvalidInput
-		}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM orders WHERE id=$1)`, orderID).Scan(&exists); err != nil {
 		return err
 	}
-	if recipient == "courier" && (status != core.StatusOutForDelivery || fulfillmentType != core.FulfillmentDelivery) {
-		return core.ErrOrderStatusConflict
+	if !exists {
+		return core.ErrInvalidInput
 	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO notification_jobs (order_id, recipient_kind, template, event_key)
@@ -4874,22 +4870,13 @@ func (s *Store) EstimateReady(ctx context.Context, sess core.Session, orderID uu
 		return core.Order{}, err
 	}
 	action := "kitchen.estimate_ready"
-	template := "client_kitchen_eta_set"
 	if previous.Valid {
 		action = "kitchen.update_estimated_ready"
-		template = "client_kitchen_eta_updated"
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO order_events (order_id, from_status, to_status, action, actor_user_id, actor_role, reason)
 		VALUES ($1, 'NEW', 'NEW', $2, $3, 'KITCHEN', $4)
 	`, orderID, action, sess.UserID, fmt.Sprintf("version=%d;at=%s", newVersion, target.Format(time.RFC3339))); err != nil {
-		return core.Order{}, err
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO notification_jobs (order_id, recipient_kind, template, event_key)
-		VALUES ($1, 'client', $2, $3)
-		ON CONFLICT (event_key, recipient_kind) DO NOTHING
-	`, orderID, template, fmt.Sprintf("order:%s:eta:%d", orderID, newVersion)); err != nil {
 		return core.Order{}, err
 	}
 	if err := s.finishIdempotency(ctx, tx, sess.UserID, "orders.estimate_ready", idempotencyKey, orderID); err != nil {
@@ -5048,14 +5035,6 @@ func (s *Store) setCourierDelivery(ctx context.Context, sess core.Session, order
 	`, orderID, action, sess.UserID, string(sess.ActiveRole)); err != nil {
 		return core.Order{}, err
 	}
-	if started {
-		if _, err := tx.Exec(ctx, `INSERT INTO notification_jobs (order_id, recipient_kind, template, event_key)
-			VALUES ($1, 'client', 'client_courier_started', $2) ON CONFLICT (event_key, recipient_kind) DO NOTHING`,
-			orderID, fmt.Sprintf("order:%s:courier-started", orderID)); err != nil {
-			return core.Order{}, err
-		}
-	}
-
 	if err := s.finishIdempotency(ctx, tx, sess.UserID, operation, idempotencyKey, orderID); err != nil {
 		return core.Order{}, err
 	}
@@ -5260,9 +5239,7 @@ func (s *Store) transition(ctx context.Context, sess core.Session, orderID uuid.
 		} else {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO notification_jobs (order_id, recipient_kind, template, event_key)
-				VALUES
-					($1, 'client', 'client_order_out_for_delivery', $2),
-					($1, 'courier', 'courier_ready_order', $2)
+				VALUES ($1, 'client', 'client_order_out_for_delivery', $2)
 				ON CONFLICT (event_key, recipient_kind) DO NOTHING
 			`, orderID, fmt.Sprintf("order:%s:ready:%d", orderID, orderVersion)); err != nil {
 				return core.Order{}, err

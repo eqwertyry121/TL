@@ -1385,7 +1385,6 @@ func TestMarkReadyPersistsStatusBeforeNotificationDelivery(t *testing.T) {
 	assertNotificationJobs(t, ctx, pool, order.ID, map[string]int{
 		"kitchen": 1,
 		"client":  1,
-		"courier": 1,
 		"admin":   4,
 	})
 
@@ -1399,9 +1398,17 @@ func TestMarkReadyPersistsStatusBeforeNotificationDelivery(t *testing.T) {
 	assertNotificationJobs(t, ctx, pool, order.ID, map[string]int{
 		"kitchen": 1,
 		"client":  1,
-		"courier": 1,
 		"admin":   4,
 	})
+	courier := kitchenSession
+	courier.ActiveRole = core.RoleCourier
+	for range 2 {
+		if _, err := st.MarkDelivered(ctx, courier, order.ID, "direct-delivered", "direct-delivered-hash", readyOrder.Version, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertNotificationJobs(t, ctx, pool, order.ID, map[string]int{"kitchen": 1, "client": 2, "admin": 4})
+
 }
 
 func TestKitchenPreparationStateIsIdempotentAndBlocksAdditions(t *testing.T) {
@@ -1491,7 +1498,7 @@ func TestKitchenPreparationStateIsIdempotentAndBlocksAdditions(t *testing.T) {
 	}
 }
 
-func TestCourierDeliveryStateNotifiesOnce(t *testing.T) {
+func TestLegacyCourierStartDoesNotRepeatHandoffNotification(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
@@ -1547,7 +1554,7 @@ func TestCourierDeliveryStateNotifiesOnce(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*)::int FROM notification_jobs WHERE order_id=$1`, order.ID).Scan(&notificationsAfter); err != nil {
 		t.Fatalf("count notifications after courier state: %v", err)
 	}
-	if notificationsAfter != notificationsBefore+1 {
+	if notificationsAfter != notificationsBefore {
 		t.Fatalf("courier delivery state generated notifications: before=%d after=%d", notificationsBefore, notificationsAfter)
 	}
 	var eventCount int
@@ -2248,7 +2255,7 @@ func TestOrderListQueryCountIsBoundedByOrderCount(t *testing.T) {
 	}
 }
 
-func TestResendCourierNotificationRequiresOutForDelivery(t *testing.T) {
+func TestCourierResendDisabled(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
@@ -2267,7 +2274,7 @@ func TestResendCourierNotificationRequiresOutForDelivery(t *testing.T) {
 	if _, err := st.MarkReady(ctx, kitchenSession, order.ID, "idem-ready-resend-guard", "request-hash-ready"); err != nil {
 		t.Fatalf("mark ready: %v", err)
 	}
-	if err := st.ResendOrderNotification(ctx, adminSession, order.ID, "courier", "integration test"); err != nil {
+	if err := st.ResendOrderNotification(ctx, adminSession, order.ID, "courier", "integration test"); !errors.Is(err, core.ErrOrderStatusConflict) {
 		t.Fatalf("courier resend for OUT_FOR_DELIVERY order: %v", err)
 	}
 }
@@ -2441,7 +2448,7 @@ func TestDeliveryTimingCapacityAndKitchenETARevision(t *testing.T) {
 		t.Fatalf("exact five-minute ETA = %+v, err=%v", exactUpdated.EstimatedReadyAt, err)
 	}
 	var jobs int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM notification_jobs WHERE order_id=$1 AND template='client_kitchen_eta_set'`, first.ID).Scan(&jobs); err != nil || jobs != 1 {
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM notification_jobs WHERE order_id=$1 AND template IN ('client_kitchen_eta_set','client_kitchen_eta_updated')`, first.ID).Scan(&jobs); err != nil || jobs != 0 {
 		t.Fatalf("ETA notification jobs = %d, err=%v", jobs, err)
 	}
 }

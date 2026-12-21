@@ -271,73 +271,15 @@ h1 {
   grid-template-columns: minmax(0, 1fr);
   gap: clamp(0.5rem, 1.35vw, 0.8rem);
   align-items: start;
-  width: min(100%, 70rem);
+  width: min(100%, 44rem);
   margin: 0 auto;
-}
-
-.courier-lane-tabs {
-  position: sticky;
-  top: 0.5rem;
-  z-index: 9;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.35rem;
-  width: min(100%, 70rem);
-  margin: 0 auto var(--gap);
-  padding: 0.32rem;
-  border: 1px solid var(--line);
-  border-radius: 1.1rem;
-  background: rgba(255, 253, 248, 0.96);
-}
-
-.courier-lane-tabs button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.55rem;
-  min-width: 0;
-  min-height: 3.15rem;
-  border-radius: 0.84rem;
-  background: transparent;
-  color: var(--muted);
-  font-size: clamp(0.86rem, 2.8vw, 1rem);
-  font-weight: 900;
-  letter-spacing: 0.01em;
-  text-transform: uppercase;
-}
-
-.courier-lane-tabs button span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.courier-lane-tabs button b {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  min-width: 1.65rem;
-  min-height: 1.65rem;
-  border-radius: 999px;
-  padding: 0 0.38rem;
-  background: rgba(107, 31, 42, 0.08);
-  font-size: 0.78rem;
-}
-
-.courier-lane-tabs button.active {
-  background: var(--accent);
-  color: #fff;
-}
-
-.courier-lane-tabs button.active b {
-  background: rgba(255, 255, 255, 0.17);
 }
 
 .courier-board {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--gap);
-  width: min(100%, 70rem);
+  width: min(100%, 44rem);
   margin: 0 auto;
 }
 
@@ -348,7 +290,6 @@ h1 {
 .lane-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.7rem;
   margin-bottom: 0.55rem;
   padding: 0 0.25rem;
@@ -379,31 +320,6 @@ h1 {
   display: grid;
   gap: clamp(0.5rem, 1.35vw, 0.8rem);
   min-width: 0;
-}
-
-
-
-
-
-.driving-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.85rem;
-  border-radius: 999px;
-  padding: 0 0.62rem;
-  background: var(--color-secondary);
-  color: #fff;
-  font-size: clamp(0.7rem, 1.95vw, 0.82rem);
-  font-weight: 900;
-  white-space: nowrap;
-}
-
-.order-row.is-driving {
-  border-left-color: var(--color-secondary);
-  background:
-    linear-gradient(90deg, rgba(94, 107, 58, 0.1), transparent 42%),
-    linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(248, 241, 229, 0.94)),
-    var(--panel);
 }
 
 .card {
@@ -1132,42 +1048,6 @@ li {
   }
 }
 
-@media (max-width: 47.99rem) {
-  .courier-lane-tabs {
-    position: relative;
-    top: auto;
-  }
-
-  .courier-board.active-now .lane-later,
-  .courier-board.active-later .lane-now {
-    display: none;
-  }
-
-  .lane-title {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
-@media (min-width: 48rem) {
-  .courier-lane-tabs {
-    display: none;
-  }
-
-  .courier-board {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .courier-lane {
-    align-self: start;
-  }
-}
-
 /* Baseline performance mode: Telegram WebView janks on sticky + blur + large shadows. */
 body::before {
   display: none;
@@ -1257,7 +1137,7 @@ body::before {
 .order-row .order-title span,.order-row .items-compact li {font-size:.96rem;line-height:1.35}
 .order-row .items-compact b {font-size:1.02rem}
 .order-row .compact-action {min-height:50px;font-weight:850;font-size:.97rem}
-button.icon,.menu-trigger,.dialog-actions button,.courier-lane-tabs button,.kitchen-window-tabs button {min-width:44px;min-height:44px}
+button.icon,.menu-trigger,.dialog-actions button,.kitchen-window-tabs button {min-width:44px;min-height:44px}
 main {min-height:52vh}
 
 .client-contact {display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin-block:.35rem}

@@ -179,7 +179,7 @@ export function App() {
     if (actionLock.current) return;
     actionLock.current = true;
     const confirmed = await askConfirm({
-      title: `Заказ #${order.public_number} готов?`,
+      title: pickup ? `Заказ #${order.public_number} готов?` : `Передать заказ #${order.public_number} курьеру?`,
       confirmLabel: pickup ? "Готов к самовывозу" : "Передать курьеру",
     });
     if (!confirmed) { actionLock.current = false; return; }
@@ -371,7 +371,7 @@ function KitchenOrderCard({
             void onPrimary(order);
           }}
         >
-          <Check size={20} /> {pickupReady ? ((order.payment_method === "cash" || order.payment_method === "terminal") && order.payment_status !== "PAID" ? "ЗАБРАН И ОПЛАЧЕН" : "ЗАБРАН") : pickup ? "ГОТОВ К САМОВЫВОЗУ" : "ЗАКАЗ ГОТОВ"}
+          <Check size={20} /> {pickupReady ? ((order.payment_method === "cash" || order.payment_method === "terminal") && order.payment_status !== "PAID" ? "ЗАБРАН И ОПЛАЧЕН" : "ЗАБРАН") : pickup ? "ГОТОВ К САМОВЫВОЗУ" : "ПЕРЕДАТЬ КУРЬЕРУ"}
         </button>
       </div>
     </article>
@@ -419,10 +419,10 @@ function KitchenTiming({
         </div>
       )}
       {!pickup && (
-        <div className="kitchen-timing-actions" aria-label="Сообщить время готовности">
+        <div className="kitchen-timing-actions" aria-label="Указать время готовности">
           <div className="kitchen-time-question">
             <strong>Когда будет готов?</strong>
-            <span>{order.estimated_ready_at ? `Клиенту сообщили: примерно к ${timeHHMM(order.estimated_ready_at)}` : "Время клиенту ещё не сообщали"}</span>
+            <span>{order.estimated_ready_at ? `Примерно к ${timeHHMM(order.estimated_ready_at)}` : "Время пока не указано"}</span>
           </div>
           <div className="kitchen-time-buttons">
             <button

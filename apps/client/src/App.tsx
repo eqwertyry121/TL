@@ -2867,8 +2867,7 @@ function localizedStatus(order: OrderSummary, locale: Locale): string {
     if (order.fulfillment_status === "DELIVERED") return copy.pickupCompleted;
   }
   if (order.fulfillment_status === "OUT_FOR_DELIVERY") {
-    if (order.courier_started_at) return t(locale, "delivery");
-    return { ru: "Готов, ждёт курьера", sr: "Spremno, čeka dostavljača", en: "Ready, awaiting courier" }[locale];
+    return t(locale, "delivery");
   }
   if (locale === "ru") return orderStatusText(order);
   if (order.fulfillment_status === "NEW") return t(locale, "accepted");

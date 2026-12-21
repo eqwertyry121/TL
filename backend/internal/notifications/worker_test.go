@@ -783,3 +783,18 @@ func assertNotificationJobStatusCount(t *testing.T, ctx context.Context, pool *p
 		t.Fatalf("notification jobs with status %s = %d, want %d", status, got, want)
 	}
 }
+
+func TestDeliveryHandoffText(t *testing.T) {
+	if got := clientText(42, "client_order_delivered", "ru"); got != "Заказ №42 доставлен. Приятного аппетита!" {
+		t.Fatalf("unexpected completion text: %s", got)
+	}
+	for locale, want := range map[string]string{
+		"ru": "Заказ №42 передан курьеру.",
+		"sr": "Porudžbina #42 je predata dostavljaču.",
+		"en": "Order #42 has been handed to the courier.",
+	} {
+		if got := clientText(42, "client_order_out_for_delivery", locale); got != want {
+			t.Errorf("%s: got %q, want %q", locale, got, want)
+		}
+	}
+}

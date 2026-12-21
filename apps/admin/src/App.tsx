@@ -1634,12 +1634,6 @@ function OrdersTab({
           confirmLabel: "Отправить",
           onSubmit: (reason) => executeOrderAction((authToken) => api.resendOrder(authToken, order.id, "client", reason)).then(() => undefined),
         })}
-        onResendCourier={(order) => openReasonDialog({
-          title: `Повторить сообщение курьеру #${order.public_number}`,
-          label: "Причина повторной отправки",
-          confirmLabel: "Отправить",
-          onSubmit: (reason) => executeOrderAction((authToken) => api.resendOrder(authToken, order.id, "courier", reason)).then(() => undefined),
-        })}
       />
 
       {dialog && <OrderActionDialog dialog={dialog} onClose={() => setDialog(null)} />}
@@ -1694,7 +1688,6 @@ function OrderDetailPanel({
   onEditContact,
   onNote,
   onResendClient,
-  onResendCourier,
 }: {
   order: Order | null;
   loading: boolean;
@@ -1706,7 +1699,6 @@ function OrderDetailPanel({
   onEditContact(order: Order): void;
   onNote(order: Order): void;
   onResendClient(order: Order): void;
-  onResendCourier(order: Order): void;
 }) {
   const [eventsOpen, setEventsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1762,7 +1754,6 @@ function OrderDetailPanel({
               <button type="button" onClick={() => onEditContact(order)}><Phone size={16} /> Контакт</button>
               <button type="button" onClick={() => onNote(order)}><StickyNote size={16} /> Заметка</button>
               <button type="button" onClick={() => onResendClient(order)}><MessageCircle size={16} /> Клиенту</button>
-              {canReturn && deliveryOrder && <button type="button" onClick={() => onResendCourier(order)}><Send size={16} /> Курьеру</button>}
             </div>
           )}
         </div>
@@ -1870,7 +1861,7 @@ function OrderDetailPanel({
         {deliveryOrder && order.estimated_ready_by && <div className="detail-row"><span>Изменил ETA</span><strong>{order.estimated_ready_by}</strong></div>}
         {deliveryOrder && order.ready_at && order.delivery_target_at && <div className="detail-row"><span>Отклонение от плана</span><strong>{Math.round((new Date(order.ready_at).getTime() - new Date(order.delivery_target_at).getTime()) / 60000)} мин</strong></div>}
         <OrderTimeRow label={deliveryOrder ? "Передан курьеру" : "Готов к самовывозу"} value={order.ready_at} />
-        {deliveryOrder && <OrderTimeRow label="Курьер начал доставку" value={order.courier_started_at} />}
+        {deliveryOrder && order.courier_started_at && <OrderTimeRow label="Курьер начал доставку" value={order.courier_started_at} />}
         <OrderTimeRow label={deliveryOrder ? "Доставлен" : "Выдан"} value={order.delivered_at} />
         <OrderTimeRow label="Отменён" value={order.cancelled_at} />
       </div>

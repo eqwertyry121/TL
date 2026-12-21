@@ -1,10 +1,9 @@
-import { laneSwipe } from "@tk-delivery/staff-core";
 import type { CourierContact, Order, Role } from "@tk-delivery/api-client/generated";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
 import { isOwnerTelegramId, roleLinks } from "@tk-delivery/api-client/role-switch";
-import { clientLabel, courierEtaLink, courierTimeText, createStaffApi, isAuthError, mapLink, money, openTelegramLink, paymentText, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
-import { AlertTriangle, Check, Copy, MapPin, MoreVertical, Phone, RefreshCw, RotateCcw, WifiOff } from "lucide-react";
+import { clientLabel, courierEtaLink, courierTimeText, createStaffApi, isAuthError, mapLink, openTelegramLink, paymentText, problemLink, sameOrderSnapshot, startVisiblePolling, telegramUserLink } from "@tk-delivery/staff-core";
+import { AlertTriangle, Check, Copy, MapPin, MoreVertical, Phone, RefreshCw, WifiOff } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -13,7 +12,6 @@ const devSandbox = import.meta.env.VITE_DEV_SANDBOX === "true";
 const courierSeenOrdersKey = "tk-courier-seen-orders-v1";
 type ContactAction = "profile" | "request";
 type ContactClient = (order: Order, action: ContactAction) => Promise<CourierContact>;
-type CourierLane = "now" | "later";
 type ConfirmDialogState = {
   title: string;
   confirmLabel: string;
@@ -30,9 +28,7 @@ export function App() {
   const [busy, setBusy] = useState("");
   const actionLock = useRef(false);
   const revision = useRef(0);
-  const gestures = useRef(laneSwipe((next) => setActiveLane(next ? "now" : "later"))).current;
   const [etaBusy, setEtaBusy] = useState("");
-  const [activeLane, setActiveLane] = useState<CourierLane>("later");
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const seenIdsRef = useRef(loadSeenOrderIds(courierSeenOrdersKey));
   const [seenIds, setSeenIds] = useState<Set<string>>(() => new Set(seenIdsRef.current));
@@ -42,8 +38,6 @@ export function App() {
   }), []);
 
   const sortedOrders = useMemo(() => [...orders].sort((a, b) => new Date(a.ready_at || a.created_at).getTime() - new Date(b.ready_at || b.created_at).getTime()), [orders]);
-  const nowOrders = useMemo(() => sortedOrders.filter((order) => Boolean(order.courier_started_at)), [sortedOrders]);
-  const laterOrders = useMemo(() => sortedOrders.filter((order) => !order.courier_started_at), [sortedOrders]);
 
   useEffect(() => installPerformanceBeacon("courier", () => "orders"), []);
 
@@ -104,7 +98,6 @@ export function App() {
       if (stopped) return;
       applySession(response.session);
       setOrders(response.orders);
-      if (response.orders.some((order) => order.courier_started_at)) setActiveLane("now");
       lastUpdatedRef.current = new Date();
     }).catch(() => { if (!stopped) setOffline(true); });
     return () => {
@@ -123,8 +116,8 @@ export function App() {
     if (actionLock.current) return;
     actionLock.current = true;
     const confirmed = await askConfirm({
-      title: collect ? `Заказ #${order.public_number} · ${money(order.total_minor)}\n${terminal ? "Терминал подтвердил оплату?" : "Наличные получены?"}` : `Заказ #${order.public_number} доставлен?`,
-      confirmLabel: collect ? "Доставлено и оплачено" : "Доставлено",
+      title: collect ? `Заказ №${order.public_number} доставлен и оплачен?` : `Заказ №${order.public_number} доставлен?`,
+      confirmLabel: "Подтвердить",
     });
     if (!confirmed) { actionLock.current = false; return; }
     markSeen(order.id);
@@ -168,46 +161,6 @@ export function App() {
     }
   }
 
-  async function startDelivery(order: Order) {
-    if (order.courier_started_at || actionLock.current) return false;
-    actionLock.current = true;
-    markSeen(order.id);
-    setBusy(order.id);
-    setActionError("");
-    try {
-      const updated = await withAuth((authToken) => api.startCourierDelivery(authToken, order.id, `courier-start-${order.id}-${order.version}`, order.version));
-      ++revision.current;
-      setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
-      setActiveLane("now");
-      return true;
-    } catch (err) {
-      setActionError(staffActionErrorText(err));
-      await refresh();
-      return false;
-    } finally {
-      actionLock.current = false;
-      setBusy("");
-    }
-  }
-
-  async function resetDelivery(order: Order) {
-    if (!order.courier_started_at || actionLock.current) return;
-    actionLock.current = true;
-    setBusy(order.id);
-    setActionError("");
-    try {
-      const updated = await withAuth((authToken) => api.resetCourierDelivery(authToken, order.id, `courier-reset-${order.id}-${order.version}`, order.version));
-      ++revision.current;
-      setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
-      setActiveLane("later");
-    } catch (err) {
-      setActionError(staffActionErrorText(err));
-      await refresh();
-    } finally {
-      actionLock.current = false;
-      setBusy("");
-    }
-  }
 
   if (offline && !token && api.mode === "real" && import.meta.env.VITE_APP_ENV === "production" && !window.Telegram?.WebApp?.initData) {
     return (
@@ -229,26 +182,17 @@ export function App() {
       <header className="header">
         <div>
           <h1>Курьер{devSandbox && <span className="dev-environment-badge">DEV</span>}</h1>
-          <p>{sortedOrders.length} в доставке · <LastUpdatedText valueRef={lastUpdatedRef} empty="ожидание" prefix="обновлено" /></p>
+          <p><LastUpdatedText valueRef={lastUpdatedRef} empty="ожидание" prefix="Обновлено" /></p>
         </div>
         <button className="icon" onClick={() => void refresh()} aria-label="Обновить"><RefreshCw size={20} /></button>
       </header>
       {offline && <div className="status bad"><WifiOff size={18} /><span>Нет связи с сервером</span></div>}
       {actionError && <div className="status bad"><AlertTriangle size={18} /><span>{actionError}</span></div>}
       {isOwnerTelegramId(telegramUserId) && <OwnerRoleSwitch activeRole="COURIER" />}
-      <nav className="courier-lane-tabs" aria-label="Очередь доставок">
-        <button className={activeLane === "later" ? "active" : ""} onClick={() => setActiveLane("later")}>
-          <span>Отвезти</span><b>{laterOrders.length}</b>
-        </button>
-        <button className={activeLane === "now" ? "active" : ""} onClick={() => setActiveLane("now")}>
-          <span>Везу сейчас</span><b>{nowOrders.length}</b>
-        </button>
-      </nav>
-      <main {...gestures} className={`courier-board active-${activeLane}`}>
-        <CourierLaneColumn
-          lane="later"
+      <main className="courier-board">
+        <DeliveryQueue
           title="Отвезти"
-          orders={laterOrders}
+          orders={sortedOrders}
           seenIds={seenIds}
           busy={busy}
           etaBusy={etaBusy}
@@ -256,20 +200,6 @@ export function App() {
           onDelivered={markDelivered}
           onContact={contactClient}
           onETA={sendETA}
-          onStart={startDelivery}
-        />
-        <CourierLaneColumn
-          lane="now"
-          title="Везу сейчас"
-          orders={nowOrders}
-          seenIds={seenIds}
-          busy={busy}
-          etaBusy={etaBusy}
-          onSeen={markSeen}
-          onDelivered={markDelivered}
-          onContact={contactClient}
-          onETA={sendETA}
-          onReset={resetDelivery}
         />
       </main>
       {confirmDialog && <ConfirmDialog dialog={confirmDialog} onClose={closeConfirm} />}
@@ -277,8 +207,7 @@ export function App() {
   );
 }
 
-type CourierLaneColumnProps = {
-  lane: CourierLane;
+type DeliveryQueueProps = {
   title: string;
   orders: Order[];
   seenIds: Set<string>;
@@ -288,16 +217,14 @@ type CourierLaneColumnProps = {
   onDelivered(order: Order): void;
   onContact: ContactClient;
   onETA(order: Order, minutes: number): void;
-  onStart?(order: Order): Promise<boolean>;
-  onReset?(order: Order): void;
 };
 
-function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen, onDelivered, onContact, onETA, onStart, onReset }: CourierLaneColumnProps) {
+function DeliveryQueue({ title, orders, seenIds, busy, etaBusy, onSeen, onDelivered, onContact, onETA }: DeliveryQueueProps) {
   return (
-    <section className={`courier-lane lane-${lane}`} aria-label={title}>
+    <section className="courier-lane" aria-label={title}>
       <div className="lane-title"><h2>{title}</h2><span>{orders.length}</span></div>
       <div className="lane-list">
-        {orders.length === 0 ? <div className="empty">{lane === "now" ? "Сейчас ничего не везёте" : "Следующих доставок нет"}</div> : orders.map((order) => {
+        {orders.length === 0 ? <div className="empty">Нет заказов на доставку</div> : orders.map((order) => {
           return (
             <CourierOrderCard
               key={order.id}
@@ -307,10 +234,8 @@ function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen
               etaBusy={etaBusy}
               onSeen={onSeen}
               onDelivered={onDelivered}
-              onStart={onStart}
               onContact={onContact}
               onETA={onETA}
-              onReset={onReset}
             />
           );
         })}
@@ -319,16 +244,16 @@ function CourierLaneColumn({ lane, title, orders, seenIds, busy, etaBusy, onSeen
   );
 }
 
-function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, onStart, onContact, onETA, onReset }: { order: Order; unread: boolean; busy: boolean; etaBusy: string; onSeen(orderId: string): void; onDelivered(order: Order): void; onStart?(order: Order): Promise<boolean>; onContact: ContactClient; onETA(order: Order, minutes: number): void; onReset?(order: Order): void }) {
+function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, onContact, onETA }: { order: Order; unread: boolean; busy: boolean; etaBusy: string; onSeen(orderId: string): void; onDelivered(order: Order): void; onContact: ContactClient; onETA(order: Order, minutes: number): void; }) {
   return (
-    <article className={`order-row${unread ? " is-new" : ""}${order.courier_started_at ? " is-driving" : ""}`} onClick={() => onSeen(order.id)}>
+    <article className={`order-row${unread ? " is-new" : ""}`} onClick={() => onSeen(order.id)}>
       <OrderAvatar order={order} unread={unread} />
       <div className="order-main">
         <div className="order-top">
           <div className="order-title"><strong>Заказ #{order.public_number}</strong><span>{courierTimeText(order)}</span></div>
           <div className="order-side">
-            {order.courier_started_at ? <span className="driving-badge">Везу</span> : <span className={unread ? "new-badge" : "read-badge"}>{unread ? "Новый" : "Прочитано"}</span>}
-            <Menu order={order} busy={busy} onReset={onReset} />
+            <span className={unread ? "new-badge" : "read-badge"}>{unread ? "Новый" : "Прочитано"}</span>
+            <Menu order={order} />
           </div>
         </div>
         <div className="payment-chip" data-method={order.payment_method}>{paymentText(order)}</div>
@@ -344,9 +269,8 @@ function CourierOrderCard({ order, unread, busy, etaBusy, onSeen, onDelivered, o
         <div className="courier-footer">
           <button className="primary compact-action" disabled={busy} onClick={(event) => {
             event.stopPropagation();
-            if (order.courier_started_at) void onDelivered(order);
-            else void onStart?.(order);
-          }}><Check size={20} />{order.courier_started_at ? "ДОСТАВЛЕНО" : "ВЕЗУ"}</button>
+            void onDelivered(order);
+          }}><Check size={20} />ДОСТАВЛЕНО</button>
         </div>
         <div className="eta compact-eta" onClick={(event) => event.stopPropagation()}>
           <span>Буду через</span>
@@ -474,7 +398,7 @@ function OwnerRoleSwitch({ activeRole }: { activeRole: Role }) {
   );
 }
 
-function Menu({ order, busy, onReset }: { order: Order; busy: boolean; onReset?(order: Order): void }) {
+function Menu({ order }: { order: Order }) {
   const [open, setOpen] = useState(false);
   const phone = order.phone?.trim();
   const address = order.address?.trim();
@@ -502,7 +426,6 @@ function Menu({ order, busy, onReset }: { order: Order; busy: boolean; onReset?(
             <span>Адрес не указан</span>
           )}
           <a href={problemLink(order)} target="_blank" rel="noreferrer">Проблема с доставкой</a>
-          {order.courier_started_at && onReset && <button type="button" disabled={busy} onClick={() => { setOpen(false); void onReset(order); }}><RotateCcw size={16} /> Вернуть в «Отвезти»</button>}
         </div>
       )}
     </div>
