@@ -1,8 +1,16 @@
 export type Role = "CLIENT" | "KITCHEN" | "COURIER" | "ADMIN";
 export type FulfillmentStatus = "NEW" | "OUT_FOR_DELIVERY" | "READY_FOR_PICKUP" | "DELIVERED" | "CANCELLED";
 export type FulfillmentType = "delivery" | "pickup";
-export type PaymentMethod = "cash" | "card" | "crypto";
-export type PaymentStatus = "CASH_PENDING" | "PAID" | "FAILED" | "REFUNDED";
+export type PaymentMethod = "cash" | "terminal" | "card" | "crypto";
+export type PaymentStatus = "CASH_PENDING" | "TERMINAL_PENDING" | "PAID" | "FAILED" | "REFUNDED";
+export interface Handoff {
+  expected_version: number;
+  terminal_paid?: boolean;
+}
+export interface CourierContact {
+  status: "sent" | "unavailable" | "failed" | "requested" | "username_requested" | "preview";
+  bot_url?: string;
+}
 export type DeliveryTimeMode = "ASAP" | "SCHEDULED";
 
 export interface VersionInfo {
@@ -22,6 +30,7 @@ export interface Runtime {
   day_off_banner: string;
   flat_delivery_fee_minor: number;
   delivery_minimum_order_minor: number;
+  delivery_free_from_minor?: number;
   delivery_enabled: boolean;
   currency: "RSD";
   enabled_payments: PaymentMethod[];
@@ -109,10 +118,12 @@ export interface VerifiedContact {
 
 export type ReservationStatus = "CONFIRMED" | "CANCELLED";
 
-export type MenuLocationCode = "telep" | "podbara";
+/** Podbara serves pickup and reservations. Telep is historical only. */
+export type ActiveLocationCode = "podbara" | "delivery";
+export type MenuLocationCode = "telep" | "podbara" | "delivery";
 
 export interface RestaurantLocation {
-  code: "telep" | "podbara";
+  code: "podbara" | "delivery";
   name: string;
   address: string;
 }
@@ -446,6 +457,7 @@ export interface AdminOrdersPage extends Omit<OrderSummaryPage, "orders"> {
 }
 
 export interface StaffBootstrap {
+  kitchen_locations?: MenuLocationCode[];
   session: Session;
   roles: Role[];
   orders: Order[];
@@ -605,7 +617,10 @@ export interface AuditLogResponse {
 }
 
 export interface DeliveryLocationSettings {
-  location: "telep" | "podbara";
+  location: "delivery";
+  preserve_enabled?: boolean;
+  free_from_minor: number;
+  dispatch_address: string;
   enabled: boolean;
   fee_minor: number;
   minimum_minor: number;

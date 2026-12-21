@@ -49,6 +49,7 @@ func (s *Server) adminSetReservationLocation(w http.ResponseWriter, r *http.Requ
 		writeError(w, err)
 		return
 	}
+	s.invalidatePublicCache()
 	writeJSON(w, http.StatusOK, location)
 }
 
@@ -69,6 +70,7 @@ func (s *Server) adminSetPickupLocation(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
+	s.invalidatePublicCache()
 	writeJSON(w, http.StatusOK, location)
 }
 
@@ -181,6 +183,7 @@ func (s *Server) adminUpdateReservationSettings(w http.ResponseWriter, r *http.R
 		writeError(w, err)
 		return
 	}
+	s.invalidatePublicCache()
 	writeJSON(w, http.StatusOK, settings)
 }
 

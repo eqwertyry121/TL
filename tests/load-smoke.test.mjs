@@ -238,6 +238,7 @@ test("load smoke can run repeated checkout calculation in local/dev mode", async
       calculateRequests += 1;
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(JSON.stringify({
+        fulfillment_type: "pickup", menu_location_code: "podbara",
         items: [{
           item_id: "22222222-2222-2222-2222-222222222001",
           quantity: 5,

@@ -72,7 +72,7 @@ func (q *queryCounter) Count() int64 {
 
 func TestCreateCashOrderRejectsStaleHiddenItemCalculation(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -96,7 +96,7 @@ func TestCreateCashOrderRejectsStaleHiddenItemCalculation(t *testing.T) {
 		t.Fatalf("archive menu item: %v", err)
 	}
 
-	_, err = st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{
+	_, err = st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation,
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
 		Phone:                   "+38160111222",
@@ -112,7 +112,7 @@ func TestCreateCashOrderRejectsStaleHiddenItemCalculation(t *testing.T) {
 
 func TestDeliveryMinimumAppliesOnlyToDelivery(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	sess := clientSession(t, ctx, st, clientTelegramID)
@@ -128,6 +128,11 @@ func TestDeliveryMinimumAppliesOnlyToDelivery(t *testing.T) {
 		t.Fatalf("delivery minimum details = %+v", minimumErr)
 	}
 
+	var pickupID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT m.id FROM menu_items m JOIN categories c ON m.category_id=c.id WHERE c.location_code='podbara' AND m.visible AND c.visible AND m.min_quantity=1 LIMIT 1`).Scan(&pickupID); err != nil {
+		t.Fatal(err)
+	}
+	items[0].ItemID = pickupID
 	if _, err := st.CalculateForFulfillment(ctx, sess, items, core.FulfillmentPickup, now); err != nil {
 		t.Fatalf("pickup calculation below delivery minimum: %v", err)
 	}
@@ -135,7 +140,7 @@ func TestDeliveryMinimumAppliesOnlyToDelivery(t *testing.T) {
 
 func TestDeliveryToggleBlocksStaleDeliveryCalculationAndKeepsPickup(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	admin := bootstrapOwnerSession(t, ctx, st)
@@ -197,7 +202,7 @@ func TestDeliveryToggleBlocksStaleDeliveryCalculationAndKeepsPickup(t *testing.T
 		t.Fatal("delivery remained enabled after settings update")
 	}
 
-	_, err = st.CreateCashOrder(ctx, client, store.CreateOrderInput{
+	_, err = st.CreateCashOrder(ctx, client, store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation,
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
 		Address:                 "Test address 1",
@@ -208,6 +213,11 @@ func TestDeliveryToggleBlocksStaleDeliveryCalculationAndKeepsPickup(t *testing.T
 	if !errors.Is(err, core.ErrDeliveryUnavailable) {
 		t.Fatalf("stale delivery order error = %v, want ErrDeliveryUnavailable", err)
 	}
+	var pickupID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT m.id FROM menu_items m JOIN categories c ON m.category_id=c.id WHERE c.location_code='podbara' AND m.visible AND c.visible AND m.min_quantity=1 LIMIT 1`).Scan(&pickupID); err != nil {
+		t.Fatal(err)
+	}
+	items[0].ItemID = pickupID
 	if _, err := st.CalculateForFulfillment(ctx, client, items, core.FulfillmentPickup, now); err != nil {
 		t.Fatalf("pickup calculation after delivery toggle: %v", err)
 	}
@@ -215,7 +225,7 @@ func TestDeliveryToggleBlocksStaleDeliveryCalculationAndKeepsPickup(t *testing.T
 
 func TestCreateCashOrderRevalidatesRaisedDeliveryMinimum(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	if _, err := pool.Exec(ctx, `UPDATE app_settings SET delivery_minimum_order_minor=0 WHERE id=true`); err != nil {
@@ -235,7 +245,7 @@ func TestCreateCashOrderRevalidatesRaisedDeliveryMinimum(t *testing.T) {
 		t.Fatalf("raise delivery minimum: %v", err)
 	}
 
-	_, err = st.CreateCashOrder(ctx, sess, store.CreateOrderInput{
+	_, err = st.CreateCashOrder(ctx, sess, store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation,
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
 		Address:                 "Test address 1",
@@ -250,7 +260,7 @@ func TestCreateCashOrderRevalidatesRaisedDeliveryMinimum(t *testing.T) {
 
 func TestCreateCashOrderAcceptsNoPhone(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	oldTelegramPhone := "+995555000111"
@@ -271,7 +281,7 @@ func TestCreateCashOrderAcceptsNoPhone(t *testing.T) {
 		t.Fatalf("create location challenge: %v", err)
 	}
 
-	order, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{
+	order, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation,
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
 		Address:                 "Novi Sad no phone",
@@ -296,7 +306,7 @@ func TestCreateCashOrderAcceptsNoPhone(t *testing.T) {
 
 func TestCreateCashLocationChallengeReusesVerifiedChallengeForCalculation(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	sess := clientSession(t, ctx, st, clientTelegramID)
@@ -337,7 +347,7 @@ func TestCreateCashLocationChallengeReusesVerifiedChallengeForCalculation(t *tes
 
 func TestAddOrderItemsAppendsOnceAndProtectsKitchenVersion(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	now := time.Now().UTC()
@@ -946,11 +956,11 @@ func TestAuditLogIsPaginatedAndBounded(t *testing.T) {
 
 func TestAdminOrdersSupportsFiltersAndPagination(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111001", "Novi Sad one", "idem-admin-orders-1", now)
 	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111002", "Novi Sad two", "idem-admin-orders-2", now.Add(time.Second))
 
@@ -992,11 +1002,11 @@ func TestAdminOrdersSupportsFiltersAndPagination(t *testing.T) {
 
 func TestAdminOrdersDateFilterUsesBelgradeLocalDayBounds(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
-	base := time.Now().UTC()
+	base := deliveryTestMorning()
 	beforeDay := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111301", "Novi Sad before local day", "idem-admin-date-before", base)
 	startOfDay := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111302", "Novi Sad start local day", "idem-admin-date-start", base.Add(time.Minute))
 	endOfDay := createVerifiedCashOrder(t, ctx, st, clientTelegramID+2, "+38160111303", "Novi Sad end local day", "idem-admin-date-end", base.Add(2*time.Minute))
@@ -1025,6 +1035,7 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 
 	now := time.Date(2026, 8, 18, 8, 0, 0, 0, time.UTC) // Tuesday 10:00 in Belgrade.
 	date := "2026-08-19"
@@ -1032,27 +1043,27 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 	secondClient := clientSession(t, ctx, st, clientTelegramID+10)
 	thirdClient := clientSession(t, ctx, st, clientTelegramID+11)
 
-	first, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{
+	first, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "ru",
 	}, "reservation-first", now)
 	if err != nil {
 		t.Fatalf("create first reservation: %v", err)
 	}
 	assertReservationOwnerJobs(t, ctx, pool, first.ID, "reservation_created", fmt.Sprintf("reservation:%s:created", first.ID))
-	replayed, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{
+	replayed, err := st.CreateReservation(ctx, firstClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "ru",
 	}, "reservation-first", now)
 	if err != nil || replayed.ID != first.ID {
 		t.Fatalf("idempotent replay = (%s, %v), want %s", replayed.ID, err, first.ID)
 	}
-	_, err = st.CreateReservation(ctx, firstClient, store.CreateReservationInput{
+	_, err = st.CreateReservation(ctx, firstClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 21, Guests: 2, Locale: "ru",
 	}, "reservation-second-for-same-client", now)
 	if !errors.Is(err, core.ErrActiveReservationExists) {
 		t.Fatalf("second active reservation error = %v, want %v", err, core.ErrActiveReservationExists)
 	}
 
-	second, err := st.CreateReservation(ctx, secondClient, store.CreateReservationInput{
+	second, err := st.CreateReservation(ctx, secondClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "sr",
 	}, "reservation-second-table", now)
 	if err != nil {
@@ -1061,7 +1072,7 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 	if first.TableID == nil || second.TableID == nil || *first.TableID == *second.TableID {
 		t.Fatal("overlapping reservations were assigned to the same table")
 	}
-	_, err = st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{
+	_, err = st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "en",
 	}, "reservation-no-capacity", now)
 	if !errors.Is(err, core.ErrReservationUnavailable) {
@@ -1098,7 +1109,7 @@ func TestReservationsUseSharedCapacityAndOneActiveBookingPerClient(t *testing.T)
 		t.Fatalf("cancel own reservation = (%s, %v)", cancelled.Status, err)
 	}
 	assertReservationOwnerJobs(t, ctx, pool, first.ID, "reservation_cancelled_by_client", fmt.Sprintf("reservation:%s:cancelled:CLIENT", first.ID))
-	if _, err := st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{
+	if _, err := st.CreateReservation(ctx, thirdClient, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 18, Guests: 2, Locale: "en",
 	}, "reservation-after-cancel", now); err != nil {
 		t.Fatalf("reuse released table: %v", err)
@@ -1109,6 +1120,7 @@ func TestReservationsAllowMonday(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 
 	loc, err := time.LoadLocation("Europe/Belgrade")
 	if err != nil {
@@ -1133,7 +1145,7 @@ func TestReservationsAllowMonday(t *testing.T) {
 		t.Fatalf("monday 13:00 should be available, got %+v", monday)
 	}
 
-	reservation, err := st.CreateReservation(ctx, client, store.CreateReservationInput{
+	reservation, err := st.CreateReservation(ctx, client, store.CreateReservationInput{LocationCode: "telep",
 		Date: date, StartHour: 13, Guests: 2, Locale: "ru",
 	}, "reservation-monday", now)
 	if err != nil {
@@ -1243,7 +1255,7 @@ func TestAdminOrdersDateFilterUsesCreatedAtIndexOnRealisticDataset(t *testing.T)
 
 func TestClientOrderSummaryPagesDoNotDecryptPIIOrLoadDetailData(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -1268,12 +1280,13 @@ func TestClientOrderSummaryPagesDoNotDecryptPIIOrLoadDetailData(t *testing.T) {
 
 func TestClientOrderAccessIsScopedToSessionUser(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	firstClientSession := clientSession(t, ctx, st, clientTelegramID)
-	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111331", "Novi Sad first client", "idem-client-scope-first", time.Now().UTC())
-	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111332", "Novi Sad second client", "idem-client-scope-second", time.Now().UTC().Add(time.Second))
+	now := deliveryTestMorning()
+	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111331", "Novi Sad first client", "idem-client-scope-first", now)
+	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID+1, "+38160111332", "Novi Sad second client", "idem-client-scope-second", now.Add(time.Second))
 
 	page, err := st.ClientOrders(ctx, firstClientSession, store.ClientOrderFilter{Limit: 20})
 	if err != nil {
@@ -1302,7 +1315,7 @@ func TestClientOrderAccessIsScopedToSessionUser(t *testing.T) {
 
 func TestClientBootstrapOrdersPreferActiveAndFallbackToLatest(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -1311,13 +1324,13 @@ func TestClientBootstrapOrdersPreferActiveAndFallbackToLatest(t *testing.T) {
 	courierSession := adminSession
 	courierSession.ActiveRole = core.RoleCourier
 	clientListSession := clientSession(t, ctx, st, clientTelegramID)
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 
 	firstOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111401", "Novi Sad bootstrap one", "idem-client-bootstrap-1", now)
 	if _, err := st.MarkReady(ctx, kitchenSession, firstOrder.ID, "idem-ready-client-bootstrap-1", "ready-hash-client-bootstrap-1"); err != nil {
 		t.Fatalf("mark first ready: %v", err)
 	}
-	if _, err := st.MarkDelivered(ctx, courierSession, firstOrder.ID, "idem-delivered-client-bootstrap-1", "delivered-hash-client-bootstrap-1"); err != nil {
+	if _, err := st.MarkDelivered(ctx, courierSession, firstOrder.ID, "idem-delivered-client-bootstrap-1", "delivered-hash-client-bootstrap-1", 0, false); err != nil {
 		t.Fatalf("mark first delivered: %v", err)
 	}
 	secondOrder := createVerifiedCashOrder(t, ctx, st, clientTelegramID, "+38160111402", "Novi Sad bootstrap two", "idem-client-bootstrap-2", now.Add(time.Hour))
@@ -1333,7 +1346,7 @@ func TestClientBootstrapOrdersPreferActiveAndFallbackToLatest(t *testing.T) {
 	if _, err := st.MarkReady(ctx, kitchenSession, secondOrder.ID, "idem-ready-client-bootstrap-2", "ready-hash-client-bootstrap-2"); err != nil {
 		t.Fatalf("mark second ready: %v", err)
 	}
-	if _, err := st.MarkDelivered(ctx, courierSession, secondOrder.ID, "idem-delivered-client-bootstrap-2", "delivered-hash-client-bootstrap-2"); err != nil {
+	if _, err := st.MarkDelivered(ctx, courierSession, secondOrder.ID, "idem-delivered-client-bootstrap-2", "delivered-hash-client-bootstrap-2", 0, false); err != nil {
 		t.Fatalf("mark second delivered: %v", err)
 	}
 	orders, err = st.ClientBootstrapOrders(ctx, clientListSession)
@@ -1347,7 +1360,7 @@ func TestClientBootstrapOrdersPreferActiveAndFallbackToLatest(t *testing.T) {
 
 func TestMarkReadyPersistsStatusBeforeNotificationDelivery(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -1393,7 +1406,7 @@ func TestMarkReadyPersistsStatusBeforeNotificationDelivery(t *testing.T) {
 
 func TestKitchenPreparationStateIsIdempotentAndBlocksAdditions(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -1480,7 +1493,7 @@ func TestKitchenPreparationStateIsIdempotentAndBlocksAdditions(t *testing.T) {
 
 func TestCourierDeliveryStateNotifiesOnce(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -1567,14 +1580,14 @@ func TestPodbaraScheduleControlsPickupIndependently(t *testing.T) {
 	if _, err := st.UpdateScheduleForLocation(ctx, client, days, "podbara"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("client can change schedule: %v", err)
 	}
-	telep, err := st.Schedule(ctx)
+	telep, err := st.ScheduleForLocation(ctx, "telep")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.UpdateScheduleForLocation(ctx, admin, days, "podbara"); err != nil {
 		t.Fatal(err)
 	}
-	stillTelep, err := st.Schedule(ctx)
+	stillTelep, err := st.ScheduleForLocation(ctx, "telep")
 	if err != nil || !slices.Equal(telep, stillTelep) {
 		t.Fatalf("updating Podbara changed Telep: %+v, %v", stillTelep, err)
 	}
@@ -1600,6 +1613,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	ctx := context.Background()
 	st, pool := newIntegrationStore(t, ctx)
 	defer pool.Close()
+	seedLegacyLocations(t, ctx, pool)
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
 	category, err := st.CreateCategory(ctx, adminSession, store.UpsertCategoryInput{TitleRU: "Podbara meals", LocationCode: "podbara", Visible: true})
@@ -1614,7 +1628,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err != nil || len(podbaraMenu) != 1 || len(podbaraMenu[0].Items) != 1 || podbaraMenu[0].Items[0].ID != item.ID {
 		t.Fatalf("Podbara contains the wrong menu: %+v, %v", podbaraMenu, err)
 	}
-	telepMenu, err := st.Menu(ctx, "ru")
+	_, telepMenu, err := st.LocationMenuWithRevision(ctx, "ru", "telep")
 	if err != nil || len(telepMenu) == 0 {
 		t.Fatalf("legacy menu must keep Telep: %v", err)
 	}
@@ -1694,7 +1708,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 		t.Fatalf("closed location must reject order: %v", err)
 	}
 	locations, err := st.ReservationLocations(ctx, clientSession)
-	if err != nil || len(locations) < 2 || locations[1].PickupOpen || locations[1].IsOpen {
+	if err != nil || len(locations) < 2 || locations[0].Code != "podbara" || locations[0].PickupOpen || locations[0].IsOpen {
 		t.Fatalf("closed pickup and independently closed booking: %+v %v", locations, err)
 	}
 	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "podbara", true); err != nil {
@@ -1805,6 +1819,10 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 			t.Errorf("active admin %d did not receive a pickup alert", telegramID)
 		}
 	}
+	// Isolate the active-order guard from the temporary pickup closure tested above.
+	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "podbara", true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
@@ -1845,7 +1863,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err := st.SendCourierETA(ctx, courierSession, order.ID, 10); !errors.Is(err, core.ErrOrderStatusConflict) {
 		t.Fatalf("pickup ETA should be blocked, got %v", err)
 	}
-	if _, err := st.MarkDelivered(ctx, courierSession, order.ID, "idem-pickup-courier-delivered", "request-hash-pickup-courier-delivered", ready.Version); !errors.Is(err, core.ErrOrderStatusConflict) {
+	if _, err := st.MarkDelivered(ctx, courierSession, order.ID, "idem-pickup-courier-delivered", "request-hash-pickup-courier-delivered", ready.Version, false); !errors.Is(err, core.ErrOrderStatusConflict) {
 		t.Fatalf("courier delivery should be blocked for pickup, got %v", err)
 	}
 	if err := st.ResendOrderNotification(ctx, adminSession, order.ID, "courier", "pickup should not notify courier"); !errors.Is(err, core.ErrOrderStatusConflict) {
@@ -1859,7 +1877,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if len(kitchenOrders) != 1 || kitchenOrders[0].ID != order.ID || kitchenOrders[0].FulfillmentStatus != core.StatusReadyForPickup || kitchenOrders[0].PickupLocationCode != "podbara" {
 		t.Fatalf("pickup ready order should stay visible for kitchen handoff, got %+v", kitchenOrders)
 	}
-	delivered, err := st.MarkPickupCollected(ctx, kitchenSession, order.ID, "idem-pickup-collected", "request-hash-pickup-collected", ready.Version)
+	delivered, err := st.MarkPickupCollected(ctx, kitchenSession, order.ID, "idem-pickup-collected", "request-hash-pickup-collected", ready.Version, false)
 	if err != nil {
 		t.Fatalf("mark pickup collected: %v", err)
 	}
@@ -1872,7 +1890,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 		"client":  2,
 	})
 
-	nextCalc, err := st.CalculateForFulfillment(ctx, clientSession, []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, core.FulfillmentPickup, now)
+	nextCalc, err := st.CalculateForMenu(ctx, clientSession, []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, core.FulfillmentPickup, store.DeliveryTimingInput{}, now, "telep")
 	if err != nil {
 		t.Fatalf("calculate pickup after collection: %v", err)
 	}
@@ -1880,14 +1898,14 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create pickup challenge after collection: %v", err)
 	}
-	nextSlots, err := st.PickupSlots(ctx, clientSession, now)
+	nextSlots, err := st.PickupSlotsForLocation(ctx, clientSession, now, "telep")
 	if err != nil || len(nextSlots.Slots) == 0 {
 		t.Fatalf("pickup slots after collection: %+v, %v", nextSlots, err)
 	}
 	if _, err := st.SetPickupLocationOpen(ctx, adminSession, "telep", false); err != nil {
 		t.Fatal(err)
 	}
-	legacyInput := store.CreateOrderInput{
+	legacyInput := store.CreateOrderInput{MenuLocationCode: "telep",
 		CalculationToken:        nextCalc.Token,
 		CashLocationChallengeID: nextChallenge.ID.String(),
 		Phone:                   phone,
@@ -1910,7 +1928,7 @@ func TestPickupOrderStaysOutOfCourierFlow(t *testing.T) {
 
 func TestOrderItemSnapshotsSurviveMenuEditAndArchive(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -1935,7 +1953,7 @@ func TestOrderItemSnapshotsSurviveMenuEditAndArchive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create location challenge: %v", err)
 	}
-	order, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{
+	order, err := st.CreateCashOrder(ctx, clientSession, store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation,
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
 		Phone:                   phone,
@@ -2011,7 +2029,7 @@ func TestOrderItemSnapshotsSurviveMenuEditAndArchive(t *testing.T) {
 
 func TestCalculateQueryCountIsBoundedByCartSize(t *testing.T) {
 	ctx := context.Background()
-	st, pool, counter := newIntegrationStoreWithQueryCounter(t, ctx)
+	st, pool, counter := newDeliveryStoreWithQueryCounter(t, ctx)
 	defer pool.Close()
 
 	clientSession := clientSession(t, ctx, st, clientTelegramID)
@@ -2036,10 +2054,10 @@ func TestCalculateQueryCountIsBoundedByCartSize(t *testing.T) {
 
 func TestCreateCashOrderQueryCountIsBoundedByCartSize(t *testing.T) {
 	ctx := context.Background()
-	st, pool, counter := newIntegrationStoreWithQueryCounter(t, ctx)
+	st, pool, counter := newDeliveryStoreWithQueryCounter(t, ctx)
 	defer pool.Close()
 
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 	singleMenuItem := []core.CartItemInput{{ItemID: seededMenuItemInputs[0].ItemID, Quantity: 2}}
 	singleSession, singleInput := prepareCashOrderForCart(
 		t,
@@ -2083,7 +2101,7 @@ func TestCreateCashOrderQueryCountIsBoundedByCartSize(t *testing.T) {
 
 func TestCreateCashOrderPersistsTermsVersion(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	now := time.Now().UTC()
@@ -2123,7 +2141,7 @@ func TestCreateCashOrderPersistsTermsVersion(t *testing.T) {
 
 func TestOrderListQueryCountIsBoundedByOrderCount(t *testing.T) {
 	ctx := context.Background()
-	st, pool, counter := newIntegrationStoreWithQueryCounter(t, ctx)
+	st, pool, counter := newDeliveryStoreWithQueryCounter(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -2132,7 +2150,7 @@ func TestOrderListQueryCountIsBoundedByOrderCount(t *testing.T) {
 	courierSession := adminSession
 	courierSession.ActiveRole = core.RoleCourier
 
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 	orderIDs := make([]uuid.UUID, 0, 20)
 	for i := 0; i < 20; i++ {
 		order := createVerifiedCashOrder(
@@ -2198,7 +2216,7 @@ func TestOrderListQueryCountIsBoundedByOrderCount(t *testing.T) {
 	}
 
 	clientListSession := clientSession(t, ctx, st, clientTelegramID)
-	if _, err := st.MarkDelivered(ctx, courierSession, orderIDs[0], "idem-delivered-client-page", "delivered-hash-client-page"); err != nil {
+	if _, err := st.MarkDelivered(ctx, courierSession, orderIDs[0], "idem-delivered-client-page", "delivered-hash-client-page", 0, false); err != nil {
 		t.Fatalf("mark delivered before client pagination: %v", err)
 	}
 	createVerifiedCashOrder(
@@ -2232,7 +2250,7 @@ func TestOrderListQueryCountIsBoundedByOrderCount(t *testing.T) {
 
 func TestResendCourierNotificationRequiresOutForDelivery(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	adminSession := bootstrapOwnerSession(t, ctx, st)
@@ -2319,10 +2337,10 @@ func TestServerSideTextLimits(t *testing.T) {
 
 func TestDevConcurrentOrdersBypassSingleActiveGuard(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
-	now := time.Now().UTC()
+	now := deliveryTestMorning()
 	firstSession, firstInput := prepareCashOrderForCart(t, ctx, st, clientTelegramID, "+38160111911", "DEV concurrent one", []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, now)
 	firstInput.AllowConcurrentActiveOrders = true
 	first, err := st.CreateCashOrder(ctx, firstSession, firstInput, "idem-dev-concurrent-one", "hash-dev-concurrent-one", now)
@@ -2354,7 +2372,7 @@ func TestDevConcurrentOrdersBypassSingleActiveGuard(t *testing.T) {
 
 func TestDeliveryTimingCapacityAndKitchenETARevision(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	now := time.Now().UTC()
@@ -2430,7 +2448,7 @@ func TestDeliveryTimingCapacityAndKitchenETARevision(t *testing.T) {
 
 func TestDeliveryKitchenQueuePositions(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	now := time.Now().UTC()
@@ -2541,7 +2559,7 @@ func TestDeliveryKitchenQueuePositions(t *testing.T) {
 
 func TestDeliveryASAPReservesNextScheduledInterval(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 
 	now := time.Now().UTC()
@@ -2585,6 +2603,12 @@ func middayTestTimezone(now time.Time) string {
 	default:
 		return fmt.Sprintf("Etc/GMT+%d", -offsetHours)
 	}
+}
+
+// Start multi-order fixtures early enough for the single courier to have free slots.
+// Use tomorrow because PostgreSQL checks calculation expiry against its own clock.
+func deliveryTestMorning() time.Time {
+	return time.Now().UTC().AddDate(0, 0, 1).Truncate(24 * time.Hour).Add(5 * time.Hour)
 }
 
 func createVerifiedCashOrder(t *testing.T, ctx context.Context, st *store.Store, telegramID int64, phone, address, idempotencyKey string, now time.Time) core.Order {
@@ -2631,7 +2655,7 @@ func prepareCashOrderForCart(
 	if err != nil {
 		t.Fatalf("create location challenge: %v", err)
 	}
-	return clientSession, store.CreateOrderInput{
+	return clientSession, store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation,
 		CalculationToken:        calc.Token,
 		CashLocationChallengeID: challenge.ID.String(),
 		Phone:                   phone,
@@ -2675,8 +2699,9 @@ func newIntegrationStoreWithQueryCounter(t *testing.T, ctx context.Context) (*st
 		t.Fatalf("migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		UPDATE restaurant_schedule
-		SET closed=false, open_time='00:00', order_cutoff_time='23:59', close_time='23:59'
+
+        UPDATE restaurant_schedule
+        SET closed=false, open_time='00:00', order_cutoff_time='23:59', close_time='23:59'
 	`); err != nil {
 		pool.Close()
 		t.Fatalf("open test schedule: %v", err)
@@ -3009,4 +3034,37 @@ func orderSummaryPageContains(orders []core.OrderSummary, orderID uuid.UUID) boo
 		}
 	}
 	return false
+}
+
+// Build the former two-location dataset only for tests covering historical behavior.
+func seedLegacyLocations(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `UPDATE reservation_locations SET retired=false WHERE code='telep';
+ UPDATE categories SET location_code='telep';
+ UPDATE location_delivery_settings SET enabled=false WHERE location_code='podbara';
+ ALTER TABLE staff ALTER COLUMN kitchen_locations SET DEFAULT ARRAY['telep','podbara']::text[];`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Keep the known item IDs on the kitchen exercised by the existing delivery tests.
+// Only this fixture inherits legacy global settings. The deployed kitchen starts disabled.
+func newDeliveryStoreWithQueryCounter(t *testing.T, ctx context.Context) (*store.Store, *pgxpool.Pool, *queryCounter) {
+	t.Helper()
+	st, pool, counter := newIntegrationStoreWithQueryCounter(t, ctx)
+	if _, err := pool.Exec(ctx, `
+ UPDATE categories SET location_code=CASE location_code WHEN 'delivery' THEN 'podbara' ELSE 'delivery' END WHERE location_code IN ('podbara','delivery');
+ UPDATE location_delivery_settings SET enabled=NULL,fee_minor=NULL,minimum_minor=NULL,free_from_minor=0,prep_minutes=NULL WHERE location_code='delivery';
+ UPDATE staff SET kitchen_locations=ARRAY['delivery'] WHERE role='KITCHEN';
+ ALTER TABLE staff ALTER COLUMN kitchen_locations SET DEFAULT ARRAY['delivery']::text[];`); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	counter.Reset()
+	return st, pool, counter
+}
+func newDeliveryStore(t *testing.T, ctx context.Context) (*store.Store, *pgxpool.Pool) {
+	t.Helper()
+	st, pool, _ := newDeliveryStoreWithQueryCounter(t, ctx)
+	return st, pool
 }

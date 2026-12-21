@@ -30,7 +30,6 @@ const demoComboMenuMigrationKey = "tk-admin-demo-combo-menu-v1";
 const demoSettingsKey = "tk-admin-demo-settings-v1";
 const demoStaffKey = "tk-admin-demo-staff-v1";
 const demoAuditKey = "tk-admin-demo-audit-v1";
-const demoCryptoTestMigrationKey = "tk-demo-crypto-test-enabled-v1";
 const getCache = new Map<string, { etag: string; payload: unknown }>();
 const getCacheLimit = 64;
 
@@ -232,7 +231,8 @@ export interface AdminApi {
   fulfillmentHealth(token: string): Promise<{ locations: FulfillmentHealth[] }>;
   deliveryLocation(token: string, code: MenuLocationCode): Promise<DeliveryLocationSettings>;
   updateDeliveryLocation(token: string, input: DeliveryLocationSettings): Promise<DeliveryLocationSettings>;
-  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[]; manually_closed?: boolean }>;
+  schedule(token: string, location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[]; manually_closed?: boolean; terminal_enabled?: boolean }>;
+  setTerminal(token: string, location: MenuLocationCode, enabled: boolean): Promise<{ terminal_enabled: boolean }>;
   setLocationDayOff(token: string, location: MenuLocationCode, closed: boolean): Promise<{ manually_closed: boolean }>;
   setLocationDeliveryEnabled(token: string, location: MenuLocationCode, enabled: boolean): Promise<{ enabled: boolean }>;
   updateSchedule(token: string, schedule: ScheduleDay[], location?: MenuLocationCode): Promise<{ schedule: ScheduleDay[] }>;
@@ -401,10 +401,11 @@ function realApi(baseURL: string, appEnv: string): AdminApi {
     fulfillmentHealth: (token) => get(`${baseURL}/api/v1/admin/fulfillment-health`, token),
     deliveryLocation: (token, code) => get(`${baseURL}/api/v1/admin/delivery-location?location=${code}`, token),
     updateDeliveryLocation: (token, input) => put(`${baseURL}/api/v1/admin/delivery-location`, input, token),
-    schedule: (token, location = "telep") => get(`${baseURL}/api/v1/admin/schedule?location=${location}`, token),
+    schedule: (token, location = "podbara") => get(`${baseURL}/api/v1/admin/schedule?location=${location}`, token),
+    setTerminal: (token, location, enabled) => put(`${baseURL}/api/v1/admin/location-terminal`, { location, enabled }, token),
     setLocationDayOff: (token, location, closed) => put(`${baseURL}/api/v1/admin/location-day-off`, { location, closed }, token),
     setLocationDeliveryEnabled: (token, location, enabled) => put(`${baseURL}/api/v1/admin/location-delivery-enabled`, { location, enabled }, token),
-    updateSchedule: (token, schedule, location = "telep") => put(`${baseURL}/api/v1/admin/schedule?location=${location}`, { schedule }, token),
+    updateSchedule: (token, schedule, location = "podbara") => put(`${baseURL}/api/v1/admin/schedule?location=${location}`, { schedule }, token),
     orders: (token, filter = {}, signal) => fetchAdminOrders(baseURL, token, filter, signal),
     order: (token, id) => get(`${baseURL}/api/v1/admin/orders/${id}`, token),
 		reservations: (token, signal) => get(`${baseURL}/api/v1/admin/reservations?precision=15`, token, signal),
@@ -650,19 +651,27 @@ function demoApi(): AdminApi {
     async fulfillmentHealth() { return { locations: [] }; },
     async deliveryLocation(_token, code) {
       const settings = loadSettings();
+      if (code !== "delivery") throw apiError("INVALID_INPUT");
       return loadJSON<DeliveryLocationSettings>("tk-admin-delivery-" + code, {
-        location: code, enabled: code === "telep" && settings.delivery_enabled,
-        fee_minor: settings.flat_delivery_fee_minor, minimum_minor: settings.delivery_minimum_order_minor,
-        prep_minutes: settings.delivery_min_lead_minutes, open_time: "10:00", cutoff_time: "21:00",
+        location: code, enabled: false, dispatch_address: "",
+        fee_minor: 500, minimum_minor: 0, free_from_minor: 3000,
+        prep_minutes: settings.delivery_min_lead_minutes, open_time: "00:00", cutoff_time: "23:59",
       });
     },
-    async updateDeliveryLocation(_token, input) {
+    async updateDeliveryLocation(_token, {preserve_enabled, ...input}) {
+      if (preserve_enabled) input.enabled = (await this.deliveryLocation(_token,input.location)).enabled;
       localStorage.setItem("tk-admin-delivery-" + input.location, JSON.stringify(input));
+      saveSettings({...loadSettings(),delivery_enabled:input.enabled});
       return input;
     },
-    async schedule(_token, location = "telep") {
+    async schedule(_token, location = "podbara") {
       return { schedule: location === "podbara" ? loadDemoPodbaraSchedule() : loadSettings().schedule || defaultSchedule(),
+        terminal_enabled: localStorage.getItem("tk-admin-terminal-" + location) === "true",
         manually_closed: localStorage.getItem("tk-admin-closed-" + location) === "true" };
+    },
+    async setTerminal(_token, location, enabled) {
+      localStorage.setItem("tk-admin-terminal-" + location, String(enabled));
+      return {terminal_enabled:enabled};
     },
     async setLocationDayOff(_token, location, closed) {
       localStorage.setItem("tk-admin-closed-" + location, String(closed));
@@ -673,7 +682,7 @@ function demoApi(): AdminApi {
       await this.updateDeliveryLocation(token, { ...settings, enabled });
       return { enabled };
     },
-    async updateSchedule(_token, schedule, location) {
+    async updateSchedule(_token, schedule, location = "podbara") {
       if (location === "podbara") {
         const next = schedule.map((day) => ({ ...day, version: (day.version || 1) + 1 }));
         saveDemoPodbaraSchedule(next);
@@ -849,6 +858,7 @@ function unconfiguredApi(): AdminApi {
     deliveryLocation: fail,
     updateDeliveryLocation: fail,
     schedule: fail,
+    setTerminal: fail,
     setLocationDayOff: fail,
     setLocationDeliveryEnabled: fail,
     updateSchedule: fail,
@@ -1012,6 +1022,13 @@ function ensureDemoSeed(): void {
         if (!menu.items.some((entry) => entry.id === item.id)) menu.items.push(item);
       });
     localStorage.setItem(demoComboMenuMigrationKey, "1");
+  }
+  if (!menu.categories.some(c => c.location_code === "delivery")) {
+    const categories = menu.categories.filter(c => !c.archived && (c.location_code ?? "podbara") === "podbara");
+    const ids = new Set(categories.map(c => c.id));
+    menu.categories.push(...categories.map(c => ({...c, location_code:"delivery" as const, id:"delivery-" + c.id})));
+    menu.items.push(...menu.items.filter(i => ids.has(i.category_id) && !i.archived)
+      .map(i => ({...i, id:"delivery-" + i.id, category_id:"delivery-" + i.category_id})));
   }
   saveMenu(menu);
   if (!localStorage.getItem(demoSettingsKey)) saveSettings(seedSettings());
@@ -1468,7 +1485,7 @@ function seedSettings(): Settings {
     manual_day_off: false,
     day_off_banner: "ВЫХОДНОЙ",
     flat_delivery_fee_minor: 0,
-    delivery_minimum_order_minor: 2000,
+    delivery_minimum_order_minor: 0,
     support_text: "@Tako_Lako_N",
     support_phone: "",
     terms_url: "",
@@ -1476,16 +1493,16 @@ function seedSettings(): Settings {
     max_comment_length: 300,
     cash_enabled: true,
     card_enabled: false,
-    crypto_enabled: true,
-    cash_location_required: true,
+    crypto_enabled: false,
+    cash_location_required: false,
     restaurant_latitude: 45.24197,
     restaurant_longitude: 19.808807,
     cash_location_radius_meters: 12000,
     cash_location_ttl_seconds: 180,
     cash_location_max_accuracy_meters: 200,
     pickup_enabled: true,
-    pickup_address: "Tako Lako, Novi Sad",
-    pickup_map_url: "https://maps.google.com/?q=45.241970,19.808807",
+    pickup_address: "Temerinska 44",
+    pickup_map_url: "https://maps.google.com/?q=Temerinska+44%2C+Novi+Sad",
     pickup_instructions_ru: "Приходите к выбранному времени и назовите номер заказа.",
     pickup_instructions_sr: "Dođite u izabrano vreme i recite broj porudžbine.",
     pickup_instructions_en: "Come at the selected time and tell us your order number.",
@@ -1494,7 +1511,7 @@ function seedSettings(): Settings {
     pickup_max_orders_per_slot: 3,
     pickup_last_time: "22:00",
     delivery_timing_enabled: false,
-    delivery_enabled: true,
+    delivery_enabled: false,
     delivery_min_lead_minutes: 30,
     delivery_slot_minutes: 30,
     delivery_max_orders_per_slot: 1,
@@ -1741,7 +1758,7 @@ function mutateOrder(id: string, reason: string, mutate: (order: Order) => Order
 function categoryFromInput(input: CategoryInput, id: string): AdminCategory {
   return {
     id,
-    location_code: input.location_code || "telep",
+    location_code: input.location_code || "podbara",
     title_ru: input.title_ru.trim(),
     title_sr: input.title_sr.trim(),
     title_en: input.title_en.trim(),
@@ -1823,23 +1840,22 @@ function discountedPrice(priceMinor: number, discountPercent: number): number {
 
 function loadSettings(): Settings {
   const settings = loadJSON(demoSettingsKey, seedSettings());
-  const shouldEnableCryptoTest = !localStorage.getItem(demoCryptoTestMigrationKey);
   const normalized = {
     ...settings,
     flat_delivery_fee_minor: 0,
-    delivery_minimum_order_minor: settings.delivery_minimum_order_minor ?? 2000,
+    delivery_minimum_order_minor: settings.delivery_minimum_order_minor ?? 0,
     support_text: "@Tako_Lako_N",
     max_item_quantity: Math.max(settings.max_item_quantity || 0, 99),
-    crypto_enabled: shouldEnableCryptoTest ? true : settings.crypto_enabled,
-    cash_location_required: settings.cash_location_required ?? true,
+    crypto_enabled: settings.crypto_enabled,
+    cash_location_required: settings.cash_location_required ?? false,
     restaurant_latitude: settings.restaurant_latitude ?? 45.24197,
     restaurant_longitude: settings.restaurant_longitude ?? 19.808807,
     cash_location_radius_meters: settings.cash_location_radius_meters || 12000,
     cash_location_ttl_seconds: settings.cash_location_ttl_seconds || 180,
     cash_location_max_accuracy_meters: settings.cash_location_max_accuracy_meters || 200,
     pickup_enabled: settings.pickup_enabled ?? true,
-    pickup_address: settings.pickup_address || "Tako Lako, Novi Sad",
-    pickup_map_url: settings.pickup_map_url || "https://maps.google.com/?q=45.241970,19.808807",
+    pickup_address: settings.pickup_address || "Temerinska 44",
+    pickup_map_url: settings.pickup_map_url || "https://maps.google.com/?q=Temerinska+44%2C+Novi+Sad",
     pickup_instructions_ru: settings.pickup_instructions_ru || "Приходите к выбранному времени и назовите номер заказа.",
     pickup_instructions_sr: settings.pickup_instructions_sr || "Dođite u izabrano vreme i recite broj porudžbine.",
     pickup_instructions_en: settings.pickup_instructions_en || "Come at the selected time and tell us your order number.",
@@ -1848,7 +1864,7 @@ function loadSettings(): Settings {
     pickup_max_orders_per_slot: settings.pickup_max_orders_per_slot || 3,
     pickup_last_time: settings.pickup_last_time || "22:00",
     delivery_timing_enabled: settings.delivery_timing_enabled ?? false,
-    delivery_enabled: settings.delivery_enabled ?? true,
+    delivery_enabled: settings.delivery_enabled ?? false,
     delivery_min_lead_minutes: settings.delivery_min_lead_minutes || 30,
     delivery_slot_minutes: settings.delivery_slot_minutes || 30,
     delivery_max_orders_per_slot: settings.delivery_max_orders_per_slot || 1,
@@ -1864,7 +1880,6 @@ function loadSettings(): Settings {
   ) {
     saveSettings(normalized);
   }
-  if (shouldEnableCryptoTest) localStorage.setItem(demoCryptoTestMigrationKey, "1");
   return normalized;
 }
 

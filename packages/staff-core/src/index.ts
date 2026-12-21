@@ -1,4 +1,4 @@
-import type { MenuLocationCode, Order } from "@tk-delivery/api-client/generated";
+import type { CourierContact, Handoff, MenuLocationCode, Order } from "@tk-delivery/api-client/generated";
 export { startVisiblePolling } from "@tk-delivery/api-client/polling";
 
 const demoOrdersKey = "tk-client-demo-orders-v1";
@@ -23,13 +23,14 @@ export interface StaffApi {
   authenticate(role: StaffRole): Promise<StaffSession>;
   listKitchenOrders(token: string, signal?: AbortSignal): Promise<{ orders: Order[]; kitchen_locations?: MenuLocationCode[] }>;
   listCourierOrders(token: string, signal?: AbortSignal): Promise<{ orders: Order[] }>;
+  contactClient(token: string, id: string, action: "profile" | "request"): Promise<CourierContact>;
   sendCourierETA(token: string, id: string, minutes: number): Promise<{ ok: boolean }>;
   startCourierDelivery(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
   resetCourierDelivery(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
   estimateKitchenReady(token: string, id: string, input: { ready_in_minutes?: number; estimated_ready_at?: string; expected_version: number }, idempotencyKey: string): Promise<Order>;
   markReady(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
-  markPickupCollected(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
-  markDelivered(token: string, id: string, idempotencyKey: string, expectedVersion: number): Promise<Order>;
+  markPickupCollected(token: string, id: string, idempotencyKey: string, expectedVersion: number, terminalPaid: boolean): Promise<Order>;
+  markDelivered(token: string, id: string, idempotencyKey: string, expectedVersion: number, terminalPaid: boolean): Promise<Order>;
 }
 
 export interface StaffApiError extends Error {
@@ -60,7 +61,7 @@ export function sameOrderSnapshot(current: Order[], incoming: Order[]): boolean 
   if (current.length !== incoming.length) return false;
   return current.every((order, index) => {
     const next = incoming[index];
-    return Boolean(next) && order.id === next.id && order.version === next.version;
+    return Boolean(next) && order.id === next.id && order.version === next.version && order.client_username === next.client_username;
   });
 }
 
@@ -100,10 +101,9 @@ function elapsedSince(value: string): string {
 }
 
 export function paymentText(order: Order): string {
-  if (order.payment_method === "cash") return orderFulfillmentType(order) === "pickup" ? `Наличными при самовывозе ${money(order.total_minor)}` : `Наличными ${money(order.total_minor)}`;
-  if (order.payment_method === "crypto") return "Crypto TEST · оплачено";
-  if (order.payment_method === "card") return "Карта · оплачено";
-  return "Оплачен";
+  if (order.payment_method === "terminal") return "Картой · " + money(order.total_minor);
+  if (order.payment_method === "cash") return "Наличными · " + money(order.total_minor);
+  return order.payment_status === "PAID" ? "Оплачено" : "Проверить оплату";
 }
 
 export function problemLink(order: Order): string {
@@ -186,13 +186,14 @@ function realApi(baseURL: string, appEnv: string): StaffApi {
     authenticate,
     listKitchenOrders: (token, signal) => get(`${baseURL}/api/v1/kitchen/orders`, token, signal),
     listCourierOrders: (token, signal) => get(`${baseURL}/api/v1/courier/orders`, token, signal),
+    contactClient: (token, id, action) => post(`${baseURL}/api/v1/courier/orders/${id}/contact`, { action }, token),
     sendCourierETA: (token, id, minutes) => post(`${baseURL}/api/v1/courier/orders/${id}/eta`, { minutes }, token),
     startCourierDelivery: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/courier/orders/${id}/start`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
     resetCourierDelivery: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/courier/orders/${id}/delivery/reset`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
     estimateKitchenReady: (token, id, input, idempotencyKey) => post(`${baseURL}/api/v1/kitchen/orders/${id}/estimate-ready`, input, token, { "Idempotency-Key": idempotencyKey }),
     markReady: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/kitchen/orders/${id}/ready`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
-    markPickupCollected: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/kitchen/orders/${id}/picked-up`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
-    markDelivered: (token, id, idempotencyKey, expectedVersion) => post(`${baseURL}/api/v1/courier/orders/${id}/delivered`, { expected_version: expectedVersion }, token, { "Idempotency-Key": idempotencyKey }),
+    markPickupCollected: (token, id, idempotencyKey, expectedVersion, terminalPaid) => post(`${baseURL}/api/v1/kitchen/orders/${id}/picked-up`, { expected_version: expectedVersion, terminal_paid: terminalPaid } satisfies Handoff, token, { "Idempotency-Key": idempotencyKey }),
+    markDelivered: (token, id, idempotencyKey, expectedVersion, terminalPaid) => post(`${baseURL}/api/v1/courier/orders/${id}/delivered`, { expected_version: expectedVersion, terminal_paid: terminalPaid } satisfies Handoff, token, { "Idempotency-Key": idempotencyKey }),
   };
 }
 
@@ -218,6 +219,7 @@ function demoApi(role: StaffRole): StaffApi {
     async listCourierOrders() {
       return { orders: loadDemoOrders().filter(isCourierOrder).map(stripDemo) };
     },
+    async contactClient() { return { status: "preview" }; },
     async sendCourierETA() {
       return { ok: true };
     },
@@ -241,11 +243,11 @@ function demoApi(role: StaffRole): StaffApi {
       const order = loadDemoOrders().find((entry) => entry.id === id);
       return transitionDemoOrder(id, "NEW", orderFulfillmentType(order!) === "pickup" ? "READY_FOR_PICKUP" : "OUT_FOR_DELIVERY");
     },
-    async markPickupCollected(_token, id) {
-      return transitionDemoOrder(id, "READY_FOR_PICKUP", "DELIVERED", "pickup");
+    async markPickupCollected(_token, id, _key, _version, terminalPaid) {
+      return transitionDemoOrder(id, "READY_FOR_PICKUP", "DELIVERED", "pickup", terminalPaid);
     },
-    async markDelivered(_token, id) {
-      return transitionDemoOrder(id, "OUT_FOR_DELIVERY", "DELIVERED", "delivery");
+    async markDelivered(_token, id, _key, _version, terminalPaid) {
+      return transitionDemoOrder(id, "OUT_FOR_DELIVERY", "DELIVERED", "delivery", terminalPaid);
     },
   };
 }
@@ -260,6 +262,7 @@ function unconfiguredApi(): StaffApi {
     authenticate: () => fail() as Promise<StaffSession>,
     listKitchenOrders: fail,
     listCourierOrders: fail,
+    contactClient: fail,
     sendCourierETA: fail,
     startCourierDelivery: fail,
     resetCourierDelivery: fail,
@@ -370,18 +373,18 @@ function isCourierOrder(order: Order): boolean {
   return orderFulfillmentType(order) === "delivery" && order.fulfillment_status === "OUT_FOR_DELIVERY";
 }
 
-function transitionDemoOrder(id: string, from: Order["fulfillment_status"], to: Order["fulfillment_status"], requiredFulfillmentType?: Order["fulfillment_type"]): Order {
+function transitionDemoOrder(id: string, from: Order["fulfillment_status"], to: Order["fulfillment_status"], requiredFulfillmentType?: Order["fulfillment_type"], terminalPaid = false): Order {
   const orders = loadDemoOrders();
   const index = orders.findIndex((order) => order.id === id);
   const order = orders[index];
-  if (!order || order.fulfillment_status !== from || (requiredFulfillmentType && orderFulfillmentType(order) !== requiredFulfillmentType)) {
+  if (!order || order.fulfillment_status !== from || (to === "DELIVERED" && (order.payment_method === "terminal") !== terminalPaid) || (requiredFulfillmentType && orderFulfillmentType(order) !== requiredFulfillmentType)) {
     throw Object.assign(new Error("ORDER_STATUS_CONFLICT"), { code: "ORDER_STATUS_CONFLICT" });
   }
   const now = new Date().toISOString();
   const next: DemoOrder = {
     ...order,
     fulfillment_status: to,
-    payment_status: to === "DELIVERED" && order.payment_method === "cash" ? "PAID" : order.payment_status,
+    payment_status: to === "DELIVERED" && (order.payment_method === "cash" || order.payment_method === "terminal") ? "PAID" : order.payment_status,
     version: order.version + 1,
     ready_at: to === "OUT_FOR_DELIVERY" || to === "READY_FOR_PICKUP" ? now : order.ready_at,
     delivered_at: to === "DELIVERED" ? now : order.delivered_at,
@@ -437,3 +440,5 @@ function stripDemo(order: DemoOrder): Order {
   void __key;
   return clean;
 }
+
+export { laneSwipe } from "./lane-swipe";

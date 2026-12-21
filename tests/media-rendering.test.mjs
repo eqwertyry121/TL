@@ -7,12 +7,12 @@ test("client menu images keep bounded responsive rendering attributes", () => {
   const visualBody = sliceBetween(source, "function DishVisual", "function Cart(");
 
   assertIncludes(visualBody, "srcSet={srcSet}");
-  assertIncludes(visualBody, "sizes={hero ? \"(max-width: 720px) 100vw, 720px\" : \"(max-width: 720px) 45vw, 220px\"}");
+  assertIncludes(visualBody, "sizes={hero || isComboCategory(item.category_id) ? \"(max-width: 720px) 100vw, 720px\" : \"(max-width: 720px) 45vw, 220px\"}");
   assertIncludes(visualBody, "width={dimensions?.width}");
   assertIncludes(visualBody, "height={dimensions?.height}");
-  assertIncludes(visualBody, "loading={hero ? \"eager\" : \"lazy\"}");
+  assertIncludes(visualBody, "loading={hero || priority ? \"eager\" : \"lazy\"}");
   assertIncludes(visualBody, "decoding=\"async\"");
-  assertIncludes(visualBody, "fetchPriority={hero ? \"high\" : undefined}");
+  assertIncludes(visualBody, "fetchPriority={hero || priority ? \"high\" : undefined}");
   assertIncludes(visualBody, "menuPhotoURL(item.photo_path, item.version)");
   assertIncludes(source, 'v=${version}');
   assertIncludes(source, 'menuPhotoURL(variants.thumbnail?.url || "", item.version)');

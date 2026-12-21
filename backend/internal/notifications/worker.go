@@ -847,6 +847,8 @@ func (w *Worker) courierText(ctx context.Context, orderID uuid.UUID) (string, er
 	point := "Телеп"
 	if location == "podbara" {
 		point = "Подбара"
+	} else if location == "delivery" {
+		point = "Кухня доставки"
 	}
 	if dispatch != "" {
 		point += " · " + dispatch
@@ -1214,6 +1216,9 @@ func fulfillmentText(value string) string {
 }
 
 func paymentText(method string, total int) string {
+	if method == "terminal" {
+		return fmt.Sprintf("картой через терминал · %d RSD", total)
+	}
 	if method == "cash" {
 		return fmt.Sprintf("наличными %d RSD", total)
 	}

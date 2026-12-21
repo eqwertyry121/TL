@@ -1,5 +1,7 @@
 import type { Category, MenuItem, OrderSummary, Runtime } from "@tk-delivery/api-client/generated";
 
+import adjarian from "./assets/adzarski-takolako.jpg";
+
 export const demoRuntime: Runtime = {
   server_time: new Date().toISOString(),
   timezone: "Europe/Belgrade",
@@ -9,8 +11,8 @@ export const demoRuntime: Runtime = {
   order_cutoff_time: "21:00",
   day_off_banner: "ВЫХОДНОЙ",
   flat_delivery_fee_minor: 0,
-  delivery_minimum_order_minor: 2000,
-  delivery_enabled: true,
+  delivery_minimum_order_minor: 0,
+  delivery_enabled: false,
   currency: "RSD",
   enabled_payments: ["cash"],
   supported_locales: ["ru", "sr", "en"],
@@ -19,8 +21,8 @@ export const demoRuntime: Runtime = {
   cash_location_required: true,
   cash_location_radius_meters: 12000,
   pickup_enabled: true,
-  pickup_address: "Tako Lako, Novi Sad",
-  pickup_map_url: "https://maps.google.com/?q=45.241970,19.808807",
+  pickup_address: "Temerinska 44",
+  pickup_map_url: "https://maps.google.com/?q=Temerinska+44+Novi+Sad",
   pickup_min_lead_minutes: 40,
   pickup_slot_minutes: 15,
   pickup_last_time: "22:00",
@@ -80,7 +82,7 @@ export const demoCategories: Category[] = [
     title: "Хачапури и горячие блюда",
     sort_order: 10,
     items: [
-      item("44444444-4444-4444-4444-444444444001", "33333333-3333-3333-3333-333333333001", "Аджарский хачапури", "Лодочка с сыром и яйцом.", 1120, 10, media("adzarski-hacapuri")),
+      item("44444444-4444-4444-4444-444444444001", "33333333-3333-3333-3333-333333333001", "Аджарский хачапури", "Лодочка с сыром и яйцом.", 1120, 10, adjarian),
       item("44444444-4444-4444-4444-444444444002", "33333333-3333-3333-3333-333333333001", "Мегрельский хачапури", "Круглый хачапури с сыром внутри и сверху.", 1190, 20, media("megrelski-hacapuri")),
       item("44444444-4444-4444-4444-444444444003", "33333333-3333-3333-3333-333333333001", "Оджахури с мясом", "Говядина, картофель, красная паприка, зелень.", 1330, 30, media("adzahuri-sa-mesom")),
       item("44444444-4444-4444-4444-444444444004", "33333333-3333-3333-3333-333333333001", "Чкмерули", "Куриное мясо без кости в сливочно-чесночном соусе.", 1120, 40, media("ckmeruli")),

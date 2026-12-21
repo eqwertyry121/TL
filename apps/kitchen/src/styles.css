@@ -687,8 +687,8 @@ li {
 }
 
 .order-side .row-icon {
-  min-width: 1.95rem;
-  min-height: 1.95rem;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: .62rem;
 }
 
@@ -1469,3 +1469,10 @@ body::before {
 }
 
 .kitchen-window-tabs.location-queue-tabs { position:static; }
+
+.order-row .order-title strong {font-size:1.2rem;line-height:1.2}
+.order-row .order-title span,.order-row .items-compact li {font-size:.96rem;line-height:1.35}
+.order-row .items-compact b {font-size:1.02rem}
+.order-row .compact-action {min-height:50px;font-weight:850;font-size:.97rem}
+button.icon,.menu-trigger,.dialog-actions button,.courier-lane-tabs button,.kitchen-window-tabs button {min-width:44px;min-height:44px}
+main {min-height:52vh}

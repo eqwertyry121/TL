@@ -152,15 +152,11 @@ export function SettingsSection({ settings, demoMode, onSave }: { settings: Sett
           <h2>Самовывоз</h2>
           <p>Клиент выбирает свободное время. Кухня видит заказ заранее и готовит его к выбранному часу.</p>
         </div>
-        <label className="check"><input type="checkbox" checked={form.pickup_enabled} onChange={(event) => setForm({ ...form, pickup_enabled: event.target.checked })} /> Принимать заказы на самовывоз</label>
         <div className="form-grid three">
           <NumberInput label="Готовить за, мин" value={form.pickup_min_lead_minutes} onChange={(pickup_min_lead_minutes) => setForm({ ...form, pickup_min_lead_minutes })} />
           <NumberInput label="Шаг времени, мин" value={form.pickup_slot_minutes} onChange={(pickup_slot_minutes) => setForm({ ...form, pickup_slot_minutes })} />
           <NumberInput label="Заказов на время" value={form.pickup_max_orders_per_slot} onChange={(pickup_max_orders_per_slot) => setForm({ ...form, pickup_max_orders_per_slot })} />
         </div>
-        <label><span>Последний самовывоз</span><input type="time" value={form.pickup_last_time} onChange={(event) => setForm({ ...form, pickup_last_time: event.target.value })} /></label>
-        <Text label="Адрес самовывоза" value={form.pickup_address} onChange={(pickup_address) => setForm({ ...form, pickup_address })} />
-        <Text label="Ссылка на карту" value={form.pickup_map_url} onChange={(pickup_map_url) => setForm({ ...form, pickup_map_url })} />
         <details className="pickup-copy-settings">
           <summary>Инструкция для клиента</summary>
           <div className="stack compact-stack">
@@ -173,8 +169,10 @@ export function SettingsSection({ settings, demoMode, onSave }: { settings: Sett
 
       <div className="panel settings-card">
         <div className="settings-card-head"><h2>Время доставки</h2></div>
-        <label className="check"><input type="checkbox" checked={form.delivery_timing_enabled} onChange={(event) => setForm({ ...form, delivery_timing_enabled: event.target.checked })} /> Разрешить выбор времени</label>
-        <p className="muted">Первое время через 30 минут · один заказ на каждые 30 минут · последнее время 21:00</p>
+        <label className="check"><input type="checkbox" checked={form.delivery_timing_enabled} onChange={(event) => setForm({ ...form, delivery_timing_enabled: event.target.checked })} /> Ограничить доставку до одного заказа в 30 минут</label>
+        <p className="muted">{form.delivery_timing_enabled
+          ? "Если до закрытия нет свободного интервала, приём заказов остановится."
+          : "Принимаем заказы по графику доставки в порядке очереди."}</p>
       </div>
 
       <div className="panel settings-card">
@@ -251,7 +249,7 @@ function SimpleTable({ title, rows }: { title: string; rows: string[][] }) {
 function paymentBreakdownRows(rows: AnalyticsBreakdown[]): AnalyticsBreakdown[] {
   const empty = (key: string): AnalyticsBreakdown => ({ key, count: 0, delivered_count: 0, paid_count: 0, cancelled_count: 0, revenue_minor: 0 });
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  const orderedKeys = ["cash", "card", ...rows.map((row) => row.key).filter((key) => key !== "cash" && key !== "card")];
+  const orderedKeys = ["cash", "terminal", ...rows.map((row) => row.key)];
   return [...new Set(orderedKeys)].map((key) => ({ ...empty(key), ...(byKey.get(key) || {}) }));
 }
 
@@ -268,6 +266,7 @@ function productMetricLabel(key: string): string {
 }
 
 function paymentMethodLabel(method: string): string {
+  if (method === "terminal") return "Картой через терминал";
   if (method === "cash") return "Наличные";
   if (method === "card") return "Карта";
   if (method === "crypto") return "Crypto";

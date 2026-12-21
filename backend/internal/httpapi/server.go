@@ -43,7 +43,7 @@ type Server struct {
 	logger             *slog.Logger
 	now                func() time.Time
 	publicCacheMu      sync.Mutex
-	runtimeCache       runtimeCacheEntry
+	runtimeCache       map[string]runtimeCacheEntry
 	menuCache          map[string]menuCacheEntry
 	publicCacheGroup   singleflight.Group
 	loadRuntime        func(context.Context) (core.Runtime, int, error)
@@ -233,6 +233,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/courier/orders/{id}/start", s.startCourierDelivery)
 			r.Post("/courier/orders/{id}/delivery/reset", s.resetCourierDelivery)
 			r.Post("/courier/orders/{id}/eta", s.courierETA)
+			r.Post("/courier/orders/{id}/contact", s.courierContact)
 			r.Post("/courier/orders/{id}/delivered", s.markDelivered)
 
 			r.Get("/admin/orders", s.adminOrders)
@@ -271,6 +272,7 @@ func (s *Server) Routes() http.Handler {
 			r.Put("/admin/settings", s.adminUpdateSettings)
 			r.Put("/admin/settings/manual-day-off", s.setManualDayOff)
 			r.Put("/admin/location-day-off", s.adminLocationDayOff)
+			r.Put("/admin/location-terminal", s.adminLocationTerminal)
 			r.Put("/admin/location-delivery-enabled", s.adminLocationDeliveryEnabled)
 			r.Get("/admin/schedule", s.adminSchedule)
 			r.Get("/admin/delivery-location", s.adminDeliveryLocation)
@@ -377,19 +379,15 @@ func (s *Server) runtime(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) runtimePayload(ctx context.Context) (core.Runtime, int, error) {
-	return s.runtimePayloadForLocation(ctx, "telep")
+	return s.runtimePayloadForLocation(ctx, core.CurrentLocation)
 }
 
 func (s *Server) locationRuntime(ctx context.Context, code string) (runtimeCacheEntry, error) {
-	location, err := core.MenuLocation(code)
+	location, err := core.LiveLocation(code)
 	if err != nil {
 		return runtimeCacheEntry{}, err
 	}
-	if location == "telep" {
-		return s.cachedRuntimePayload(ctx)
-	}
-	runtime, revision, err := s.runtimePayloadForLocation(ctx, location)
-	return runtimeCacheEntry{runtime: runtime, revision: revision, etag: runtimeETag(revision, runtime, s.cfg.Timezone)}, err
+	return s.runtimeForMenu(ctx, location)
 }
 
 func (s *Server) runtimePayloadForLocation(ctx context.Context, location string) (core.Runtime, int, error) {
@@ -400,23 +398,29 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 	if err != nil {
 		return core.Runtime{}, 0, err
 	}
+	if location == core.DeliveryLocation {
+		settings, err = s.store.ApplyLocationDeliverySettings(ctx, location, settings)
+		if err != nil {
+			return core.Runtime{}, 0, err
+		}
+	} else {
+		settings.DeliveryEnabled = false
+		settings.FlatDeliveryFeeMinor, settings.DeliveryMinimumOrderMinor = 0, 0
+	}
 	accept := core.CanAcceptOrder(now, settings)
 	scheduleDay := core.ScheduleDayAt(now, settings)
-	deliverySettings, err := s.store.ApplyLocationDeliverySettings(ctx, location, settings)
-	if err != nil {
-		return core.Runtime{}, 0, err
+	if location == core.DeliveryLocation && !settings.DeliveryEnabled {
+		accept.OK = false
+		accept.Reason = "delivery_disabled"
+		accept.NextOpening = time.Time{}
 	}
-	settings.DeliveryEnabled = deliverySettings.DeliveryEnabled && (!accept.OK || core.CanAcceptOrder(now, deliverySettings).OK)
-	settings.FlatDeliveryFeeMinor = deliverySettings.FlatDeliveryFeeMinor
-	settings.DeliveryMinimumOrderMinor = deliverySettings.DeliveryMinimumOrderMinor
-	settings.DeliveryMinLeadMinutes = deliverySettings.DeliveryMinLeadMinutes
-	settings.DeliveryLastTargetTime = deliverySettings.DeliveryLastTargetTime
-	if location == "podbara" {
-		settings.PickupLastTime = scheduleDay.CloseTime
-	}
+	settings.PickupLastTime = scheduleDay.CloseTime
 	payments := []string{}
 	if settings.CashEnabled {
 		payments = append(payments, "cash")
+	}
+	if settings.TerminalEnabled {
+		payments = append(payments, string(core.PaymentTerminal))
 	}
 	if settings.CardEnabled {
 		payments = append(payments, "card")
@@ -440,6 +444,7 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 		DayOffBanner:              settings.DayOffBanner,
 		FlatDeliveryFeeMinor:      settings.FlatDeliveryFeeMinor,
 		DeliveryMinimumOrderMinor: settings.DeliveryMinimumOrderMinor,
+		DeliveryFreeFromMinor:     settings.DeliveryFreeFromMinor,
 		DeliveryEnabled:           settings.DeliveryEnabled,
 		Currency:                  settings.Currency,
 		EnabledPayments:           payments,
@@ -454,7 +459,7 @@ func (s *Server) runtimePayloadForLocation(ctx context.Context, location string)
 		PickupMinLeadMinutes:      settings.PickupMinLeadMinutes,
 		PickupSlotMinutes:         settings.PickupSlotMinutes,
 		PickupLastTime:            settings.PickupLastTime,
-		DeliveryTimingEnabled:     true,
+		DeliveryTimingEnabled:     location == core.DeliveryLocation && settings.DeliveryTimingEnabled,
 		DeliveryMinLeadMinutes:    settings.DeliveryMinLeadMinutes,
 		DeliverySlotMinutes:       settings.DeliverySlotMinutes,
 		DeliveryLastTargetTime:    settings.DeliveryLastTargetTime,
@@ -835,18 +840,26 @@ func (s *Server) publicBootstrapPayload(ctx context.Context, locale, location st
 }
 
 func (s *Server) cachedRuntimePayload(ctx context.Context) (runtimeCacheEntry, error) {
+	return s.runtimeForMenu(ctx, core.CurrentLocation)
+}
+func (s *Server) runtimeForMenu(ctx context.Context, location string) (runtimeCacheEntry, error) {
 	now := s.now()
 	s.publicCacheMu.Lock()
-	if !s.runtimeCache.expires.IsZero() && now.Before(s.runtimeCache.expires) {
-		entry := s.runtimeCache
+	if !s.runtimeCache[location].expires.IsZero() && now.Before(s.runtimeCache[location].expires) {
+		entry := s.runtimeCache[location]
 		s.publicCacheMu.Unlock()
 		addServerTiming(ctx, "cache", 0)
 		return entry, nil
 	}
 	s.publicCacheMu.Unlock()
 
-	value, err, _ := s.publicCacheGroup.Do("runtime", func() (any, error) {
+	value, err, _ := s.publicCacheGroup.Do("runtime-"+location, func() (any, error) {
 		loader := s.loadRuntime
+		if location == core.DeliveryLocation {
+			loader = func(ctx context.Context) (core.Runtime, int, error) {
+				return s.runtimePayloadForLocation(ctx, location)
+			}
+		}
 		if loader == nil {
 			loader = s.runtimePayload
 		}
@@ -861,7 +874,10 @@ func (s *Server) cachedRuntimePayload(ctx context.Context) (runtimeCacheEntry, e
 			expires:  s.now().Add(runtimeCacheTTL),
 		}
 		s.publicCacheMu.Lock()
-		s.runtimeCache = entry
+		if s.runtimeCache == nil {
+			s.runtimeCache = make(map[string]runtimeCacheEntry)
+		}
+		s.runtimeCache[location] = entry
 		s.publicCacheMu.Unlock()
 		return entry, nil
 	})
@@ -872,7 +888,7 @@ func (s *Server) cachedRuntimePayload(ctx context.Context) (runtimeCacheEntry, e
 }
 
 func (s *Server) cachedMenuPayload(ctx context.Context, locale, code string) (menuCacheEntry, error) {
-	location, err := core.MenuLocation(code)
+	location, err := core.LiveLocation(code)
 	if err != nil {
 		return menuCacheEntry{}, err
 	}
@@ -921,7 +937,7 @@ func (s *Server) cachedMenuPayload(ctx context.Context, locale, code string) (me
 func (s *Server) invalidatePublicCache() {
 	s.publicCacheMu.Lock()
 	defer s.publicCacheMu.Unlock()
-	s.runtimeCache = runtimeCacheEntry{}
+	s.runtimeCache = nil
 	s.menuCache = map[string]menuCacheEntry{}
 }
 
@@ -1205,6 +1221,7 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	order.DispatchAddress = ""
 	writeJSON(w, http.StatusCreated, order)
 }
 
@@ -1242,6 +1259,7 @@ func (s *Server) clientOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	order.DispatchAddress = ""
 	writeJSON(w, http.StatusOK, order)
 }
 
@@ -1287,6 +1305,7 @@ func (s *Server) addOrderItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	order.DispatchAddress = ""
 	writeJSON(w, http.StatusOK, order)
 }
 
@@ -1888,7 +1907,8 @@ func (s *Server) markPickupCollected(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ExpectedVersion int `json:"expected_version"`
+		ExpectedVersion int  `json:"expected_version"`
+		TerminalPaid    bool `json:"terminal_paid"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		writeError(w, err)
@@ -1898,7 +1918,7 @@ func (s *Server) markPickupCollected(w http.ResponseWriter, r *http.Request) {
 		writeError(w, core.ErrInvalidInput)
 		return
 	}
-	order, err := s.store.MarkPickupCollected(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion)
+	order, err := s.store.MarkPickupCollected(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion, req.TerminalPaid)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1918,7 +1938,8 @@ func (s *Server) markDelivered(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ExpectedVersion int `json:"expected_version"`
+		ExpectedVersion int  `json:"expected_version"`
+		TerminalPaid    bool `json:"terminal_paid"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		writeError(w, err)
@@ -1928,7 +1949,7 @@ func (s *Server) markDelivered(w http.ResponseWriter, r *http.Request) {
 		writeError(w, core.ErrInvalidInput)
 		return
 	}
-	order, err := s.store.MarkDelivered(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion)
+	order, err := s.store.MarkDelivered(r.Context(), mustSession(r), id, r.Header.Get("Idempotency-Key"), bodyHash(raw), req.ExpectedVersion, req.TerminalPaid)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2029,7 +2050,7 @@ func (s *Server) adminSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, core.ErrForbidden)
 		return
 	}
-	location, err := core.MenuLocation(r.URL.Query().Get("location"))
+	location, err := core.LiveLocation(r.URL.Query().Get("location"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2039,12 +2060,29 @@ func (s *Server) adminSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	closed, err := s.store.LocationManuallyClosed(r.Context(), location)
+	closed, terminal, err := s.store.LocationSwitches(r.Context(), location)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedule": days, "manually_closed": closed, "closed_today": closed})
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": days, "terminal_enabled": terminal, "manually_closed": closed, "closed_today": closed})
+}
+
+func (s *Server) adminLocationTerminal(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Location string `json:"location"`
+		Enabled  *bool  `json:"enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Enabled == nil {
+		writeError(w, core.ErrInvalidInput)
+		return
+	}
+	if err := s.store.SetTerminalEnabled(r.Context(), mustSession(r), req.Location, *req.Enabled); err != nil {
+		writeError(w, err)
+		return
+	}
+	s.invalidatePublicCache()
+	writeJSON(w, http.StatusOK, map[string]bool{"terminal_enabled": *req.Enabled})
 }
 
 func (s *Server) adminLocationDayOff(w http.ResponseWriter, r *http.Request) {
@@ -2056,7 +2094,7 @@ func (s *Server) adminLocationDayOff(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	location, err := core.MenuLocation(req.Location)
+	location, err := core.LiveLocation(req.Location)
 	if err != nil || req.Location == "" || req.Closed == nil {
 		writeError(w, core.ErrInvalidInput)
 		return
@@ -2078,7 +2116,7 @@ func (s *Server) adminLocationDeliveryEnabled(w http.ResponseWriter, r *http.Req
 		writeError(w, err)
 		return
 	}
-	location, err := core.MenuLocation(req.Location)
+	location, err := core.LiveLocation(req.Location)
 	if err != nil || req.Location == "" || req.Enabled == nil {
 		writeError(w, core.ErrInvalidInput)
 		return
@@ -2099,7 +2137,12 @@ func (s *Server) adminUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	days, err := s.store.UpdateScheduleForLocation(r.Context(), mustSession(r), req.Schedule, r.URL.Query().Get("location"))
+	location, err := core.LiveLocation(r.URL.Query().Get("location"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	days, err := s.store.UpdateScheduleForLocation(r.Context(), mustSession(r), req.Schedule, location)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2943,6 +2986,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status, code, messageKey = http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency_conflict"
 	case errors.Is(err, core.ErrCalculationExpired):
 		status, code, messageKey = http.StatusConflict, "CALCULATION_EXPIRED", "calculation_expired"
+	case errors.Is(err, core.ErrTerminalUnavailable):
+		status, code, messageKey = http.StatusConflict, "TERMINAL_UNAVAILABLE", "terminal_unavailable"
 	case errors.Is(err, core.ErrPaymentNotConfirmed):
 		status, code, messageKey = http.StatusConflict, "PAYMENT_NOT_CONFIRMED", "payment_not_confirmed"
 	case errors.Is(err, core.ErrTermsRequired):

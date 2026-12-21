@@ -57,7 +57,7 @@ jobs:
           HTTP_ADDR: 127.0.0.1:18080
           APP_PUBLIC_BASE_URL: http://127.0.0.1:18080
           MEDIA_DIR: ${{ runner.temp }}/tk-media
-          POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/tk_delivery_test?sslmode=disable
+          POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/tk_delivery_smoke?sslmode=disable
           NOTIFICATION_DRY_RUN: "true"
           SERVER_TIMING_ENABLED: "true"
           POSTGRES_MAX_CONNS: "8"
@@ -72,6 +72,8 @@ jobs:
           PERF_CHECKOUT_MAX_P95_MS: "500"
           PERF_ALLOW_LOCAL_BASE_URL: "true"
         run: |
+          # Integration tests deliberately leave legacy location fixtures in their own database.
+          docker exec "${{ job.services.postgres.id }}" createdb -U postgres tk_delivery_smoke
           mkdir -p "$MEDIA_DIR/menu"
           cp docs/menu_assets_from_telegram/production_media/*.jpg "$MEDIA_DIR/menu/"
           go run ./backend/cmd/app > api.log 2>&1 &
@@ -222,4 +224,4 @@ jobs:
         if: ${{ steps.deploy_config.outputs.enabled == 'true' }}
         run: |
           ssh -i ~/.ssh/tk_deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd '$DEPLOY_PATH/deploy' && APP_BUILD_SHA='${{ github.sha }}' docker compose --env-file .env.sandbox -p takolako-dev -f docker-compose.sandbox.yml up -d --build --remove-orphans && docker compose --env-file .env.sandbox -p takolako-dev -f docker-compose.sandbox.yml exec -T app-dev wget -qO- http://127.0.0.1:8080/ready >/dev/null"
+            "cd '$DEPLOY_PATH/deploy' && sh ./backup-sandbox.sh && APP_BUILD_SHA='${{ github.sha }}' docker compose --env-file .env.sandbox -p takolako-dev -f docker-compose.sandbox.yml up -d --build --remove-orphans && docker compose --env-file .env.sandbox -p takolako-dev -f docker-compose.sandbox.yml exec -T app-dev wget -qO- http://127.0.0.1:8080/ready >/dev/null"

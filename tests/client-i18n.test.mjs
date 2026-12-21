@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { bookingDate, bookingDays } from "../apps/client/src/booking.ts";
+import { t } from "../apps/client/src/i18n.ts";
+import { routeFromStartParam, routeService, routeToHash } from "../apps/client/src/route.ts";
 import { clientCopy, localizedWeightText } from "../apps/client/src/client-copy.ts";
 
 test("client copy covers the primary customer flow in every locale", () => {
@@ -21,18 +24,38 @@ test("client copy covers the primary customer flow in every locale", () => {
   }
 });
 
-test("delivery closure notice is localized and limited to the home screen when delivery is disabled", async () => {
-  const expected = {
-    ru: "Доставка временно закрыта. Самовывоз доступен при оформлении заказа. Приходите в кафе или заказывайте через другие службы доставки.",
-    sr: "Dostava je privremeno obustavljena. Lično preuzimanje je dostupno pri poručivanju. Posetite nas u restoranu ili naručite preko drugih dostavnih službi.",
-    en: "Delivery is temporarily unavailable. Pickup is available at checkout. Visit the cafe or order through other delivery services.",
-  };
-  for (const [locale, text] of Object.entries(expected)) {
-    assert.equal(clientCopy(locale).deliveryTemporarilyClosed, text);
+test("the three service tabs and delivery fee are localized", async () => {
+  const screen = await readFile(new URL("../apps/client/src/ServiceChoice.tsx", import.meta.url), "utf8");
+  for (const [locale, delivery, pickup, booking, progress] of [
+    ["ru", "Доставка", "Самовывоз", "Бронь стола", "До бесплатной доставки"],
+    ["sr", "Dostava", "Preuzimanje", "Rezervacija", "Do besplatne dostave"],
+    ["en", "Delivery", "Pickup", "Book a table", "To free delivery"],
+  ]) {
+    const copy = clientCopy(locale);
+    assert.deepEqual([copy.delivery, copy.pickup, t(locale, "booking")], [delivery, pickup, booking]);
+    assert.ok(screen.includes(progress), progress);
   }
+  const [tabs, home] = screen.split("export function ServiceChoice(");
+  assert.doesNotMatch(tabs, /<img|feast|family-box|Самовывоз \/ бронь стола/);
+  assert.match(home, /className="feast" aria-hidden="true"/);
+  assert.ok(screen.includes("Доставка бесплатная от"));
+  assert.match(tabs, /const restaurantAddress = "Temerinska 44"/);
+  for (const key of ["pickup", "booking"]) {
+    assert.ok(tabs.split("\n").some(line => line.includes(`["${key}",`) && line.includes("restaurantAddress")));
+  }
+});
 
-  const source = await readFile(new URL("../apps/client/src/App.tsx", import.meta.url), "utf8");
-  assert.match(source, /route\.name === "menu" && !locationDayOff && data\.runtime\?\.delivery_enabled === false[\s\S]*?ui\.deliveryTemporarilyClosed/);
+test("service links open the right menu and preserve context on detail screens", () => {
+  const menu = { name: "menu" };
+  assert.equal(routeService(menu, "#/"), null);
+  assert.equal(routeService(menu, "#/delivery"), "delivery");
+  assert.equal(routeService(menu, "#/pickup?from=home"), "podbara");
+  assert.equal(routeService({ name: "booking" }, "#/booking"), "podbara");
+  assert.equal(routeService(routeFromStartParam(menu, "booking"), "#/"), "podbara");
+  for (const name of ["menu", "dish", "cart", "checkout", "orders", "order", "add"]) {
+    const route = { name, id: "1" };
+    assert.equal(routeService(route, routeToHash(route)), undefined);
+  }
 });
 
 test("shared menu portion labels follow the selected locale", () => {
@@ -59,4 +82,18 @@ test("customer screens do not render known Russian-only controls directly", asyn
 
   const directCyrillicJsx = [...source.matchAll(/>\s*([^<{\n]*[А-Яа-яЁё][^<{\n]*)\s*</g)].map((match) => match[1].trim());
   assert.deepEqual(directCyrillicJsx, [], `direct Russian JSX bypasses locale copy: ${directCyrillicJsx.join(" | ")}`);
+});
+
+test("changing guest count or refreshing availability never silently moves a booking", () => {
+  const sunday = { date: "2026-12-20", minutes: [720], hours: [12] };
+  const monday = { date: "2026-12-21", minutes: [735], hours: [] };
+  assert.equal(bookingDate("", [sunday, monday]), sunday.date);
+  for (const days of [[sunday, monday], [sunday, { ...monday, minutes: [] }], [sunday], []]) {
+    const selected = bookingDate(monday.date, days);
+    assert.equal(selected, monday.date);
+    const shown = bookingDays(days, selected);
+    assert.deepEqual(shown.map(day => day.date), days.length ? [sunday.date, monday.date] : [monday.date]);
+    assert.deepEqual(shown.find(d => d.date === selected)?.minutes, days.includes(monday) ? [735] : []);
+    assert.equal(shown.some(d => d.date === sunday.date), days.includes(sunday));
+  }
 });

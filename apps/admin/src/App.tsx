@@ -1,6 +1,6 @@
 import { FulfillmentLocations } from "./FulfillmentLocations";
 import { LocationOverview } from "./LocationOverview";
-import type { AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, MenuLocationCode, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
+import type { ActiveLocationCode, AdminAnalytics, AdminCategory, AdminDashboard, AdminMenuItem, AdminOrderCounts, AuditEntry, AuditLogResponse, MenuLocationCode, Order, OrderSummary, Reservation, ReservationLocation, ScheduleDay, Settings } from "@tk-delivery/api-client/generated";
 import { isComboCategory, reservationLocationName } from "@tk-delivery/api-client/reservation-locations";
 import { createSingleFlightAuthRetry } from "@tk-delivery/api-client/auth-retry";
 import { installPerformanceBeacon } from "@tk-delivery/api-client/performance";
@@ -97,12 +97,19 @@ export function App() {
   const [session, setSession] = useState<AdminSession | null>(null);
   const [tab, setTabState] = useState<AdminTab>(() => initialAdminTab());
   const [dashboard, setDashboard] = useState<AdminDashboard | null>(null);
+  const [service, setService] = useState<ActiveLocationCode>("podbara");
+  const selectedService = useRef(service);
+
+  function switchService(next: ActiveLocationCode) {
+    if (next === service) return;
+    selectedService.current = next;
+    setSchedule([]);
+    setService(next);
+  }
+
   const [menu, setMenu] = useState<AdminMenuResponse>({ categories: [], items: [] });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [schedule, setSchedule] = useState<ScheduleDay[]>([]);
-  const [podbaraSchedule, setPodbaraSchedule] = useState<ScheduleDay[]>([]);
-  const [scheduleLocation, setScheduleLocation] = useState<MenuLocationCode>("telep");
-  const [loadingPodbaraSchedule, setLoadingPodbaraSchedule] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
 	const [reservations, setReservations] = useState<Reservation[]>([]);
 	const [reservationLocations, setReservationLocations] = useState<ReservationLocation[]>([]);
@@ -117,6 +124,7 @@ export function App() {
   const [auditPage, setAuditPage] = useState<Pick<AuditLogResponse, "limit" | "offset" | "has_more">>({ limit: 50, offset: 0, has_more: false });
   const [range, setRange] = useState<AnalyticsRange>("today");
   const [loading, setLoading] = useState(true);
+  const [loginAttempt, retryLogin] = useState(0);
   const [error, setError] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -178,7 +186,7 @@ export function App() {
             setSettings(entry.value as Settings);
             break;
           case "schedule":
-            setSchedule((entry.value as { schedule: ScheduleDay[] }).schedule);
+            if (selectedService.current === service) setSchedule((entry.value as { schedule: ScheduleDay[] }).schedule);
             break;
           case "orders":
             setOrders((entry.value as AdminOrdersResponse).orders);
@@ -214,7 +222,7 @@ export function App() {
     setDashboard(response.dashboard);
     if (response.menu) setMenu(response.menu);
     if (response.settings) setSettings(response.settings);
-    if (response.schedule) setSchedule(response.schedule.schedule);
+    if (response.schedule && selectedService.current === "podbara") setSchedule(response.schedule.schedule);
     if (response.orders) {
       setOrders(response.orders.orders);
       setOrdersPage(orderPageMeta(response.orders));
@@ -278,7 +286,7 @@ export function App() {
 			sections.push(["reservations", api.reservations(authToken)]);
 			sections.push(["reservationLocations", api.reservationLocations(authToken)]);
     } else if (targetTab === "schedule") {
-      sections.push(["schedule", api.schedule(authToken)]);
+      sections.push(["schedule", api.schedule(authToken, service)]);
       sections.push(["settings", api.settings(authToken)]);
     } else if (targetTab === "settings") {
       sections.push(["settings", api.settings(authToken)]);
@@ -341,6 +349,8 @@ export function App() {
 
   useEffect(() => {
     let stopped = false;
+    setLoading(true);
+    setError("");
     api.bootstrap(tab, bootstrapOptions(tab, range)).then((response) => {
       if (stopped) return;
       if ((tab !== "home" && tab !== "schedule") || Boolean(response.settings && (tab !== "schedule" || response.schedule))) {
@@ -355,7 +365,14 @@ export function App() {
     return () => {
       stopped = true;
     };
-  }, []);
+  }, [loginAttempt]);
+
+  useEffect(() => {
+    if (token || loading) return;
+    const reconnect = () => retryLogin(attempt => attempt + 1);
+    window.addEventListener("online", reconnect);
+    return () => window.removeEventListener("online", reconnect);
+  }, [loading, token]);
 
   useEffect(() => {
     if (!token) return;
@@ -363,7 +380,7 @@ export function App() {
     bootstrappedTabRef.current = undefined;
     if (bootstrappedTab === tab) return;
     void load(token, range, tab);
-  }, [tab, token]);
+  }, [tab, token, service]);
 
   useEffect(() => {
     const onRouteChange = () => {
@@ -428,35 +445,11 @@ export function App() {
     }
   }
 
-  async function openPodbaraSchedule() {
-    setLoadingPodbaraSchedule(true);
-    setError("");
-    try {
-      const response = await withAuth((authToken) => api.schedule(authToken, "podbara"));
-      setPodbaraSchedule(response.schedule);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoadingPodbaraSchedule(false);
-    }
-  }
-
-  function openLocationSchedule(location: MenuLocationCode) {
-    setScheduleLocation(location);
-    openTab("schedule");
-    if (location === "podbara") void openPodbaraSchedule();
-  }
-
   async function saveSchedule(next: ScheduleDay[], location: MenuLocationCode): Promise<ScheduleDay[]> {
     setError("");
     try {
       const response = await withAuth((authToken) => api.updateSchedule(authToken, next, location));
-      if (location === "podbara") {
-        setPodbaraSchedule(response.schedule);
-        showToast("График сохранён");
-        return response.schedule;
-      }
-      setSchedule(response.schedule);
+      if (location === selectedService.current) setSchedule(response.schedule);
       try {
         setDashboard(await withAuth((authToken) => api.dashboard(authToken)));
       } catch {
@@ -522,19 +515,6 @@ export function App() {
     }
   }
 
-  async function setDayOff(enabled: boolean) {
-    if (enabled) {
-      const confirmed = await askConfirm({
-        title: "Включить техобслуживание?",
-        message: "Новые заказы и брони будут недоступны. Активные заказы останутся в работе.",
-        confirmLabel: "Закрыть на техобслуживание",
-        variant: "danger",
-      });
-      if (!confirmed) return;
-    }
-    await run((authToken) => api.setManualDayOff(authToken, enabled));
-  }
-
 	async function cancelBooking(reservation: Reservation) {
 		const confirmed = await askConfirm({
 			title: "Отменить бронь?",
@@ -565,8 +545,8 @@ export function App() {
     if (tab === "home") {
       return dashboard && settings ? (
         <>
-          <LocationOverview api={api} withAuth={withAuth} weekday={belgradeWeekday(dashboard.runtime.server_time)}
-            globalClosure={settings.manual_day_off} onSchedule={openLocationSchedule}
+          <LocationOverview code={service} key={service} api={api} withAuth={withAuth} weekday={belgradeWeekday(dashboard.runtime.server_time)}
+            globalClosure={settings.manual_day_off} onResume={() => void run((authToken) => api.setManualDayOff(authToken, false))} onSchedule={() => openTab("schedule")}
             confirmClose={(name) => askConfirm({
               title: `Закрыть точку · ${name}?`,
               message: "Новые заказы и брони станут доступны после ручного открытия точки.",
@@ -574,26 +554,22 @@ export function App() {
               variant: "danger",
             })}
           />
+          <details key={"settings-" + service} className="panel admin-disclosure">
+            <summary>{service === "delivery" ? "Тариф, адрес кухни и сотрудники" : "Доступ к кухне и статистика"}</summary>
+            <FulfillmentLocations code={service} api={api} withAuth={withAuth} />
+          </details>
           <HomeTab dashboard={dashboard} onOpenOrders={openOrdersView} />
         </>
       ) : <SectionSkeleton title="Главная" />;
     }
     if (tab === "orders") return <OrdersTab orders={orders} page={ordersPage} initialView={ordersInitialView} onLoad={loadOrders} onLoadOrder={loadOrderDetail} onAction={run} />;
 		if (tab === "reservations") return <ReservationsTab reservations={reservations} locations={reservationLocations} focusDate={reservationFocusDate} onCancel={cancelBooking} onLoadDate={loadReservationsOnDate} onLoadSettings={loadReservationSettings} onAction={run} onLocationUpdated={(updated) => setReservationLocations((current) => current.map((item) => item.code === updated.code ? updated : item))} />;
-    if (tab === "menu") return <MenuTab menu={menu} onAction={run} />;
+    if (tab === "menu") return <MenuTab key={service} location={service} menu={menu} onAction={run} />;
     if (tab === "schedule") {
       return schedule.length && dashboard && settings ? (
         <div className="stack">
-          <div className="panel segmented" aria-label="График по точкам">
-            <button type="button" className={scheduleLocation === "telep" ? "active" : ""} aria-pressed={scheduleLocation === "telep"} onClick={() => openLocationSchedule("telep")}>Телеп</button>
-            <button type="button" className={scheduleLocation === "podbara" ? "active" : ""} aria-pressed={scheduleLocation === "podbara"} disabled={loadingPodbaraSchedule} onClick={() => openLocationSchedule("podbara")}>Подбара</button>
-          </div>
-          {scheduleLocation === "podbara" && !podbaraSchedule.length ? <SectionSkeleton title="График Подбары" /> : <ScheduleTab
-            key={scheduleLocation}
-            schedule={scheduleLocation === "podbara" ? podbaraSchedule : schedule}
-            today={belgradeWeekday(dashboard.runtime.server_time)}
-            onSave={(days) => saveSchedule(days, scheduleLocation)}
-          />}
+          <ScheduleTab schedule={schedule} today={belgradeWeekday(dashboard.runtime.server_time)}
+            onSave={(days) => saveSchedule(days, service)} />
         </div>
       ) : <SectionSkeleton title="График" />;
     }
@@ -602,12 +578,6 @@ export function App() {
     }
     if (tab === "settings") {
       return settings ? <div className="stack">
-        <details className="panel admin-disclosure"><summary>Доставка, доступ к кухням и статистика</summary><FulfillmentLocations api={api} withAuth={withAuth} /></details>
-        <details className="panel admin-disclosure"><summary>Остановить приём на обеих точках</summary>
-          <button className={settings.manual_day_off ? "primary" : "danger-button"} onClick={() => void setDayOff(!settings.manual_day_off)}>
-            {settings.manual_day_off ? "Возобновить приём" : "Остановить приём"}
-          </button>
-        </details>
         <SettingsTab settings={settings} demoMode={api.mode === "demo"} onSave={(input) => run((authToken) => api.updateSettings(authToken, input)).then(() => undefined)} />
       </div> : <SectionSkeleton title="Настройки" />;
     }
@@ -657,9 +627,22 @@ export function App() {
 				<button className="owner-reservation-alert-close" aria-label="Закрыть уведомление" onClick={() => setReservationAlerts((current) => current.slice(1))} type="button"><X size={18} /></button>
 			</aside>
 		)}
-        {error && <div className="error"><AlertTriangle size={18} /> {error}</div>}
+        {error && (
+          <div className="error" role="alert">
+            <AlertTriangle size={18} /> {error}
+            {!token && <button type="button" disabled={loading} onClick={() => retryLogin(attempt => attempt + 1)}>Повторить</button>}
+          </div>
+        )}
+        {(tab === "home" || tab === "menu" || tab === "schedule") && (
+          <div className="segmented service-tabs" role="group" aria-label="Кухня">
+            {(["podbara", "delivery"] as const).map(code => (
+              <button key={code} type="button" aria-pressed={service === code} className={service === code ? "active" : ""}
+                onClick={() => switchService(code)}>{reservationLocationName(code, "ru")}</button>
+            ))}
+          </div>
+        )}
         <SectionErrorBoundary resetKey={tab}>
-          {renderActiveTab()}
+          {(!error || token || loading) && renderActiveTab()}
         </SectionErrorBoundary>
       </main>
       <MobileNav activeTab={tab} activeOrdersCount={activeOrdersCount} onSelect={openTab} onMore={() => setMoreOpen(true)} />
@@ -891,18 +874,11 @@ function HomeTab({ dashboard, onOpenOrders }: {
 type MenuMode = "items" | "categories";
 
 
-function MenuTab({ menu, onAction }: { menu: AdminMenuResponse; onAction: AdminActionRunner }) {
-	const [location, setLocation] = useState<MenuLocationCode>("telep");
-	const categories = menu.categories.filter((entry) => (entry.location_code || "telep") === location);
-	const categoryIDs = new Set(categories.map((entry) => entry.id));
-	const locationMenu = { categories, items: menu.items.filter((entry) => categoryIDs.has(entry.category_id)) };
-	return <section className="stack">
-		<div className="panel segmented" aria-label="Меню по точкам">
-			<button type="button" className={location === "telep" ? "active" : ""} aria-pressed={location === "telep"} onClick={() => setLocation("telep")}>Меню Телеп</button>
-			<button type="button" className={location === "podbara" ? "active" : ""} aria-pressed={location === "podbara"} onClick={() => setLocation("podbara")}>Меню Подбара</button>
-		</div>
-		<MenuCatalog key={location} menu={locationMenu} location={location} onAction={onAction} />
-	</section>;
+function MenuTab({ menu, location, onAction }: { menu: AdminMenuResponse; location: ActiveLocationCode; onAction: AdminActionRunner }) {
+  const categories = menu.categories.filter(c => (c.location_code ?? "podbara") === location);
+  const ids = new Set(categories.map(c => c.id));
+  const items = menu.items.filter(item => ids.has(item.category_id));
+  return <MenuCatalog menu={{ categories, items }} location={location} onAction={onAction} />;
 }
 
 function MenuCatalog({ menu, location, onAction }: { menu: AdminMenuResponse; location: MenuLocationCode; onAction: AdminActionRunner }) {
@@ -1292,7 +1268,7 @@ function ReservationsTab({ reservations, locations, focusDate, onCancel, onLoadD
     <div className="admin-stack reservations-admin">
 		<section className="panel reservation-location-panel">
 			<div className="section-heading"><h2>Настройки брони</h2></div>
-			{locations.length === 0 ? <p>Загружаем точки…</p> : locations.map((location) => (
+			{locations.length === 0 ? <p>Загружаем настройки…</p> : locations.map((location) => (
 				<div className="reservation-location-row" key={location.code}>
 					<div className="reservation-location-info"><strong>{reservationLocationName(location.code, "ru", location.name)}</strong><span>{location.address}</span><small>{location.is_open ? "Бронирование открыто" : "Бронирование закрыто"}</small></div>
 					<div className="reservation-location-actions">
@@ -1367,7 +1343,7 @@ function ReservationsTab({ reservations, locations, focusDate, onCancel, onLoadD
                     ) : client}</strong>
 										<span>{guestCountLabel(reservation.guests)} · {reservationLocationName(reservation.location_code, "ru", reservation.location_name)}{reservation.table_label ? ` · ${reservation.table_label}` : ""}{reservation.manual ? " · вручную" : ""}</span>
                   </div>
-									<div className="reservation-row-actions"><button type="button" onClick={() => { setSettings(null); setEditor({ reservation }); }}>Изменить</button><button className="danger-outline" type="button" onClick={() => void onCancel(reservation).then((cancelled) => { if (cancelled) setRevision((current) => current + 1); })}>Освободить</button></div>
+									<div className="reservation-row-actions">{reservation.location_code === "podbara" && <button type="button" onClick={() => { setSettings(null); setEditor({ reservation }); }}>Изменить</button>}<button className="danger-outline" type="button" onClick={() => void onCancel(reservation).then((cancelled) => { if (cancelled) setRevision((current) => current + 1); })}>Освободить</button></div>
                 </article>
               );
             })}
@@ -1447,7 +1423,6 @@ function OrdersTab({
   const [view, setView] = useState<OrdersView>(initialView);
   const [query, setQuery] = useState("");
   const [date, setDate] = useState("");
-  const [location, setLocation] = useState<MenuLocationCode>();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedID, setSelectedID] = useState("");
   const [detail, setDetail] = useState<Order | null>(null);
@@ -1477,9 +1452,9 @@ function OrdersTab({
 
   useEffect(() => {
     return startVisiblePolling(async (signal) => {
-      await onLoadRef.current(ordersLoadFilter(view, query, date, limit, offset, location), signal);
+      await onLoadRef.current(ordersLoadFilter(view, query, date, limit, offset), signal);
     }, 5000);
-  }, [date, limit, location, offset, query, selectedID, view]);
+  }, [date, limit, offset, query, selectedID, view]);
 
   useEffect(() => {
     if (!selectedID) return;
@@ -1503,14 +1478,13 @@ function OrdersTab({
     setSelectedID("");
     setDetail(null);
     setActionMenuID("");
-    await onLoad(ordersLoadFilter(view, query, date, limit, nextOffset, location));
+    await onLoad(ordersLoadFilter(view, query, date, limit, nextOffset));
   }
 
   async function resetFilter() {
     setView("active");
     setQuery("");
     setDate("");
-    setLocation(undefined);
     setFiltersOpen(false);
     setSelectedID("");
     setDetail(null);
@@ -1539,7 +1513,7 @@ function OrdersTab({
       setDetail(result);
       setSelectedID(result.id);
     }
-    await onLoad(ordersLoadFilter(view, query, date, limit, offset, location));
+    await onLoad(ordersLoadFilter(view, query, date, limit, offset));
     setActionMenuID("");
   }
 
@@ -1570,7 +1544,7 @@ function OrdersTab({
                 setView(entry.id);
                 setSelectedID("");
                 setDetail(null);
-                void onLoad(ordersLoadFilter(entry.id, query, date, limit, 0, location));
+                void onLoad(ordersLoadFilter(entry.id, query, date, limit, 0));
               }}
             >
               <span>{entry.label}</span>
@@ -1580,17 +1554,6 @@ function OrdersTab({
         </div>
 
         <div className="order-filter-bar">
-          <select aria-label="Точка заказа" value={location || ""} onChange={(event) => {
-            const next = event.target.value === "telep" || event.target.value === "podbara" ? event.target.value : undefined;
-            setLocation(next);
-            setSelectedID("");
-            setDetail(null);
-            void onLoad(ordersLoadFilter(view, query, date, limit, 0, next));
-          }}>
-            <option value="">Обе точки</option>
-            <option value="telep">Телеп</option>
-            <option value="podbara">Подбара</option>
-          </select>
           <label className="order-search">
             <Search size={17} />
             <input placeholder="№, телефон, @username" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -1846,7 +1809,7 @@ function OrderDetailPanel({
             <strong>{pickupDateTime(order.pickup_at)}</strong>
           </div>
         )}
-        {order.payment_method === "cash" && (
+        {(order.payment_method === "cash" || order.payment_method === "terminal") && (
           <>
             <div className="detail-row">
               <span>Геолокация</span>
@@ -1899,14 +1862,13 @@ function OrderDetailPanel({
         <OrderTimeRow label="Начали готовить" value={order.kitchen_started_at} />
         {!deliveryOrder && <OrderTimeRow label="Готовить к" value={order.pickup_cook_at} />}
         {!deliveryOrder && <OrderTimeRow label="Клиент заберёт" value={order.pickup_at} />}
-        {deliveryOrder && order.delivery_time_mode && <div className="order-time-row"><span>Режим времени</span><strong>{order.delivery_time_mode === "SCHEDULED" ? "Ко времени" : "Как можно скорее"}</strong></div>}
+        {deliveryOrder && order.delivery_time_mode && <div className="detail-row"><span>Режим времени</span><strong>{order.delivery_time_mode === "SCHEDULED" ? "Ко времени" : "Как можно скорее"}</strong></div>}
         {deliveryOrder && <OrderTimeRow label="Выбрал клиент" value={order.delivery_requested_at} />}
-        {deliveryOrder && <OrderTimeRow label="План backend" value={order.delivery_target_at} />}
-        {deliveryOrder && Boolean(order.delivery_queue_delay_minutes) && <div className="order-time-row"><span>Очередь при заказе</span><strong>+{order.delivery_queue_delay_minutes} мин</strong></div>}
+        {deliveryOrder && Boolean(order.delivery_queue_delay_minutes) && <div className="detail-row"><span>Очередь при заказе</span><strong>+{order.delivery_queue_delay_minutes} мин</strong></div>}
         {deliveryOrder && <OrderTimeRow label="Оценка кухни" value={order.estimated_ready_at} />}
         {deliveryOrder && <OrderTimeRow label="Оценка обновлена" value={order.estimated_ready_updated_at} />}
-        {deliveryOrder && order.estimated_ready_by && <div className="order-time-row"><span>Изменил ETA</span><strong>{order.estimated_ready_by}</strong></div>}
-        {deliveryOrder && order.ready_at && order.delivery_target_at && <div className="order-time-row"><span>Отклонение от плана</span><strong>{Math.round((new Date(order.ready_at).getTime() - new Date(order.delivery_target_at).getTime()) / 60000)} мин</strong></div>}
+        {deliveryOrder && order.estimated_ready_by && <div className="detail-row"><span>Изменил ETA</span><strong>{order.estimated_ready_by}</strong></div>}
+        {deliveryOrder && order.ready_at && order.delivery_target_at && <div className="detail-row"><span>Отклонение от плана</span><strong>{Math.round((new Date(order.ready_at).getTime() - new Date(order.delivery_target_at).getTime()) / 60000)} мин</strong></div>}
         <OrderTimeRow label={deliveryOrder ? "Передан курьеру" : "Готов к самовывозу"} value={order.ready_at} />
         {deliveryOrder && <OrderTimeRow label="Курьер начал доставку" value={order.courier_started_at} />}
         <OrderTimeRow label={deliveryOrder ? "Доставлен" : "Выдан"} value={order.delivered_at} />
@@ -2104,6 +2066,7 @@ function adminOrderStatusText(order: Order | OrderSummary): string {
 
 function fulfillmentText(order: Order | OrderSummary): string {
   const method = order.fulfillment_type === "pickup" ? "Самовывоз" : "Доставка";
+  if (order.menu_location_code === "delivery") return method;
   return `${method} · ${reservationLocationName(order.menu_location_code || "telep", "ru")}`;
 }
 
@@ -2575,6 +2538,7 @@ function orderClientLabel(order: OrderSummary): string {
 }
 
 function adminPaymentText(order: OrderSummary): string {
+  if (order.payment_method === "terminal") return order.payment_status === "PAID" ? "Картой · оплачено" : "Картой при получении";
   if (order.payment_method === "crypto") return order.payment_status === "PAID" ? "Crypto TEST · PAID" : "Crypto TEST";
   if (order.payment_method === "card") return order.payment_status === "PAID" ? "Карта · PAID" : "Карта";
   if (order.fulfillment_type === "pickup") return order.payment_status === "PAID" ? "Наличные при самовывозе · PAID" : "Наличные при самовывозе";
@@ -2582,6 +2546,7 @@ function adminPaymentText(order: OrderSummary): string {
 }
 
 function adminPaymentMethodText(method: OrderSummary["payment_method"], fulfillmentType: OrderSummary["fulfillment_type"]): string {
+  if (method === "terminal") return fulfillmentType === "pickup" ? "Картой при самовывозе" : "Картой курьеру";
   if (method === "card") return "Банковская карта";
   if (method === "crypto") return "Crypto TEST";
   return fulfillmentType === "pickup" ? "Наличные при самовывозе" : "Наличные курьеру";
@@ -2590,6 +2555,7 @@ function adminPaymentMethodText(method: OrderSummary["payment_method"], fulfillm
 function adminPaymentStatusText(status: OrderSummary["payment_status"]): string {
   const labels: Record<OrderSummary["payment_status"], string> = {
     CASH_PENDING: "Ожидаются наличные",
+    TERMINAL_PENDING: "Ожидается оплата через терминал",
     PAID: "Оплачено",
     FAILED: "Не оплачено",
     REFUNDED: "Возвращено",
@@ -2705,7 +2671,7 @@ function adminLoadLabel(key: AdminLoadKey): string {
     schedule: "график",
     orders: "заказы",
 		reservations: "брони",
-		reservationLocations: "точки бронирования",
+		reservationLocations: "настройки брони",
     analytics: "аналитика",
     audit: "журнал",
   };

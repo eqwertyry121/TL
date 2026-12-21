@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/eqwertyry121/TL/backend/internal/core"
@@ -12,12 +13,17 @@ import (
 
 // DeliveryLocationSettings holds the delivery settings for one restaurant.
 type DeliveryLocationSettings struct {
-	DispatchAddress string `json:"-"`
+	currency        string
+	maxItemQuantity int
+	PreserveEnabled bool   `json:"preserve_enabled,omitempty"`
+	DispatchAddress string `json:"dispatch_address"`
 	inheritsCutoff  bool
 	manuallyClosed  bool
+	timingEnabled   bool
 	Location        string `json:"location"`
 	Enabled         bool   `json:"enabled"`
 	FeeMinor        int    `json:"fee_minor"`
+	FreeFromMinor   int    `json:"free_from_minor"`
 	MinimumMinor    int    `json:"minimum_minor"`
 	PrepMinutes     int    `json:"prep_minutes"`
 	OpenTime        string `json:"open_time"`
@@ -27,15 +33,18 @@ type DeliveryLocationSettings struct {
 func loadDeliveryLocation(ctx context.Context, q staffQueryer, location string, lock bool) (DeliveryLocationSettings, error) {
 	settings := DeliveryLocationSettings{Location: location}
 	query := `SELECT COALESCE(l.enabled,a.delivery_enabled), COALESCE(l.fee_minor,a.flat_delivery_fee_minor),
-		COALESCE(l.minimum_minor,a.delivery_minimum_order_minor), COALESCE(l.prep_minutes,a.delivery_min_lead_minutes),
+		l.free_from_minor, COALESCE(l.minimum_minor,a.delivery_minimum_order_minor), COALESCE(l.prep_minutes,a.delivery_min_lead_minutes),
 		to_char(l.open_time,'HH24:MI'), to_char(l.cutoff_time,'HH24:MI'), r.address, l.location_code='telep' AND l.prep_minutes IS NULL,
-		r.manually_closed
-		FROM reservation_locations r JOIN location_delivery_settings l ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true`
+		r.manually_closed,a.currency,a.max_item_quantity,a.delivery_timing_enabled
+		FROM reservation_locations r JOIN location_delivery_settings l ON r.code=l.location_code CROSS JOIN app_settings a WHERE l.location_code=$1 AND a.id=true AND NOT r.retired`
 	if lock {
 		query += " FOR SHARE OF r,l,a"
 	}
 	err := q.QueryRow(ctx, query, location).Scan(&settings.Enabled, &settings.FeeMinor,
-		&settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff, &settings.manuallyClosed)
+		&settings.FreeFromMinor, &settings.MinimumMinor, &settings.PrepMinutes, &settings.OpenTime, &settings.CutoffTime, &settings.DispatchAddress, &settings.inheritsCutoff, &settings.manuallyClosed, &settings.currency, &settings.maxItemQuantity, &settings.timingEnabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return settings, core.ErrRestaurantClosed
+	}
 	return settings, err
 }
 
@@ -60,9 +69,12 @@ func (s *Store) SetLocationDeliveryEnabled(ctx context.Context, sess core.Sessio
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "delivery-settings:"+location); err != nil {
 		return err
 	}
-	before, err := loadDeliveryLocation(ctx, tx, location, false)
+	before, err := loadDeliveryLocation(ctx, tx, location, true)
 	if err != nil {
 		return err
+	}
+	if enabled && location != core.DeliveryLocation {
+		return core.ErrDeliveryUnavailable
 	}
 	if before.Enabled == enabled {
 		return tx.Commit(ctx)
@@ -88,7 +100,8 @@ func (s *Store) UpdateDeliveryLocation(ctx context.Context, sess core.Session, i
 	location, err := core.MenuLocation(input.Location)
 	_, openErr := time.Parse("15:04", input.OpenTime)
 	_, cutoffErr := time.Parse("15:04", input.CutoffTime)
-	if err != nil || openErr != nil || cutoffErr != nil || len(input.OpenTime) != 5 || len(input.CutoffTime) != 5 || input.OpenTime >= input.CutoffTime ||
+	input.DispatchAddress = strings.TrimSpace(input.DispatchAddress)
+	if location != core.DeliveryLocation || len([]rune(input.DispatchAddress)) > 240 || input.FreeFromMinor < 0 || input.FreeFromMinor > 10000000 || input.MinimumMinor != 0 || err != nil || openErr != nil || cutoffErr != nil || len(input.OpenTime) != 5 || len(input.CutoffTime) != 5 || input.OpenTime >= input.CutoffTime ||
 		input.FeeMinor < 0 || input.MinimumMinor < 0 || input.FeeMinor > 10000000 || input.MinimumMinor > 10000000 ||
 		input.PrepMinutes < 5 || input.PrepMinutes > 180 {
 		return DeliveryLocationSettings{}, core.ErrInvalidInput
@@ -103,20 +116,27 @@ func (s *Store) UpdateDeliveryLocation(ctx context.Context, sess core.Session, i
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "delivery-settings:"+location); err != nil {
 		return DeliveryLocationSettings{}, err
 	}
-	before, err := loadDeliveryLocation(ctx, tx, location, false)
+	before, err := loadDeliveryLocation(ctx, tx, location, true)
 	if err != nil {
 		return DeliveryLocationSettings{}, err
 	}
+	if input.PreserveEnabled {
+		input.Enabled = before.Enabled
+		input.PreserveEnabled = false
+	}
 	if _, err := tx.Exec(ctx, `UPDATE location_delivery_settings SET enabled=$2, fee_minor=$3,
-		minimum_minor=$4, prep_minutes=$5, open_time=$6::time, cutoff_time=$7::time WHERE location_code=$1`,
-		location, input.Enabled, input.FeeMinor, input.MinimumMinor, input.PrepMinutes, input.OpenTime, input.CutoffTime); err != nil {
+		minimum_minor=$4, free_from_minor=$8, prep_minutes=$5, open_time=$6::time, cutoff_time=$7::time WHERE location_code=$1`,
+		location, input.Enabled, input.FeeMinor, input.MinimumMinor, input.PrepMinutes, input.OpenTime, input.CutoffTime, input.FreeFromMinor); err != nil {
+		return DeliveryLocationSettings{}, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE reservation_locations SET address=$2,version=version+1,updated_at=now() WHERE code=$1`, location, input.DispatchAddress); err != nil {
 		return DeliveryLocationSettings{}, err
 	}
 	if err := bumpRuntimeRevisionTx(ctx, tx); err != nil {
 		return DeliveryLocationSettings{}, err
 	}
 	if err := s.insertAuditTx(ctx, tx, sess, "delivery.settings", "restaurant_location", nil, location,
-		map[string]any{"settings": before}, map[string]any{"settings": input}); err != nil {
+		map[string]any{"settings": withoutDispatch(before)}, map[string]any{"settings": withoutDispatch(input)}); err != nil {
 		return DeliveryLocationSettings{}, err
 	}
 	return input, tx.Commit(ctx)
@@ -124,8 +144,11 @@ func (s *Store) UpdateDeliveryLocation(ctx context.Context, sess core.Session, i
 
 func applyDeliveryLocation(settings core.Settings, delivery DeliveryLocationSettings) core.Settings {
 	settings.DeliveryEnabled = delivery.Enabled
+	settings.DeliveryTimingEnabled = delivery.timingEnabled
 	settings.FlatDeliveryFeeMinor = delivery.FeeMinor
 	settings.DeliveryMinimumOrderMinor = delivery.MinimumMinor
+	settings.DeliveryFreeFromMinor = delivery.FreeFromMinor
+	settings.LocationDayOff = delivery.manuallyClosed
 	settings.DeliveryMinLeadMinutes = delivery.PrepMinutes
 	if !delivery.inheritsCutoff {
 		settings.DeliveryLastTargetTime = delivery.CutoffTime
@@ -203,16 +226,23 @@ func (s *Store) FulfillmentHealth(ctx context.Context, sess core.Session, now ti
 	return result, rows.Err()
 }
 
+func withoutDispatch(s DeliveryLocationSettings) DeliveryLocationSettings {
+	s.DispatchAddress = ""
+	return s
+}
+
 func validateKitchenLocations(locations []string) bool {
-	if len(locations) < 1 || len(locations) > 2 {
+	if len(locations) < 1 || len(locations) > 3 {
 		return false
 	}
-	for _, location := range locations {
-		if location != "telep" && location != "podbara" {
+	seen := map[string]bool{}
+	for _, code := range locations {
+		if (code != "telep" && code != core.CurrentLocation && code != core.DeliveryLocation) || seen[code] {
 			return false
 		}
+		seen[code] = true
 	}
-	return len(locations) == 1 || locations[0] != locations[1]
+	return true
 }
 
 func (s *Store) DeliveryOrderSettings(ctx context.Context, location string) (core.Settings, error) {

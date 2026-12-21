@@ -25,6 +25,7 @@ export function isComboCategory(id: string): boolean {
 }
 
 export function reservationLocationName(code: string, locale: string, name?: string): string {
+  if (code === "delivery") return locale === "ru" ? "Доставка" : locale === "sr" ? "Dostava" : "Delivery";
   if (code === "telep" && (!name || name === "Telep")) return locale === "ru" ? "Телеп" : "Telep";
   if (code === "podbara" && (!name || name === "Podbara")) return locale === "ru" ? "Подбара" : "Podbara";
   return name || code;
@@ -42,7 +43,6 @@ export function demoReservationLocations(): ReservationLocation[] {
     // A malformed demo value must not prevent the booking screen from opening.
   }
   return [
-    { code: "telep", name: "Telep", address: "Koste Abraševića 49", max_guests: 5, booking_mode: "tables", is_open: saved.telep !== false, pickup_open: pickup.telep !== false, seat_capacity: 0, slot_step_minutes: 15, duration_minutes: 120, advance_days: 7, version: 1 },
     { code: "podbara", name: "Podbara", address: "Temerinska 44", max_guests: 21, booking_mode: "seats", is_open: saved.podbara !== false, pickup_open: pickup.podbara !== false, seat_capacity: 21, slot_step_minutes: 15, duration_minutes: 120, advance_days: 7, version: 1 },
   ];
 }
@@ -64,3 +64,5 @@ export function setDemoReservationLocation(code: string, isOpen: boolean): Reser
   localStorage.setItem(demoKey, JSON.stringify(Object.fromEntries(locations.map((item) => [item.code, item.is_open]))));
   return location;
 }
+
+export const currentRestaurant = {code: "podbara", name: "Podbara", address: "Temerinska 44"} as const;

@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import type { MenuLocationCode, StaffMember } from "@tk-delivery/api-client/generated";
+import type { ActiveLocationCode, StaffMember } from "@tk-delivery/api-client/generated";
 import type { AdminApi, DeliveryLocationSettings, FulfillmentHealth } from "./api";
 
-const locations = ["telep", "podbara"] as const;
-const names = { telep: "Телеп", podbara: "Подбара" };
+
 type WithAuth = <T>(action: (token: string) => Promise<T>) => Promise<T>;
 
-export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAuth: WithAuth }) {
-  const [delivery, setDelivery] = useState<DeliveryLocationSettings[]>([]);
+export function FulfillmentLocations({ api, withAuth, code }: { code: ActiveLocationCode; api: AdminApi; withAuth: WithAuth }) {
+  const [delivery, setDelivery] = useState<DeliveryLocationSettings>();
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [health, setHealth] = useState<FulfillmentHealth[]>([]);
   const [draft, setDraft] = useState<DeliveryLocationSettings>();
@@ -19,7 +18,7 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
   useEffect(() => {
     let active = true;
     withAuth((token) => Promise.all([
-      Promise.all(locations.map((code) => api.deliveryLocation(token, code))),
+      code === "delivery" ? api.deliveryLocation(token, code) : undefined,
       api.staff(token),
     ])).then(([settings, employees]) => {
       if (!active) return;
@@ -27,7 +26,7 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
       setStaff(employees.staff.filter((member) => member.role === "KITCHEN" && member.active));
       setLoadError("");
     }).catch(() => {
-      if (active) setLoadError("Не удалось загрузить настройки точек.");
+      if (active) setLoadError("Не удалось загрузить настройки.");
     });
     withAuth((token) => api.fulfillmentHealth(token)).then((report) => {
       if (!active) return;
@@ -37,7 +36,7 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
       if (active) setHealthError(true);
     });
     return () => { active = false; };
-  }, [api, loadAttempt]);
+  }, [api, loadAttempt, code]);
 
   async function save(action: () => Promise<void>) {
     setBusy(true);
@@ -52,68 +51,57 @@ export function FulfillmentLocations({ api, withAuth }: { api: AdminApi; withAut
     }
   }
 
-  function patch(code: MenuLocationCode, change: Partial<DeliveryLocationSettings>) {
-    setDelivery((current) => current.map((entry) => entry.location === code ? { ...entry, ...change } : entry));
-  }
-
-  function saveDelivery(next: DeliveryLocationSettings) {
-    void save(async () => {
-      const saved = await withAuth((token) => api.updateDeliveryLocation(token, next));
-      patch(saved.location, saved);
+  async function saveDelivery(next: DeliveryLocationSettings) {
+    await save(async () => {
+      const saved = await withAuth(token => api.updateDeliveryLocation(token, { ...next, preserve_enabled: true }));
+      setDelivery(saved);
       setDraft(undefined);
     });
   }
 
-  return <section className="stack" aria-label="Управление точками">
-    {delivery.map((entry) => {
-      const code = entry.location;
-      const editing = draft?.location === code;
-      return <article className="panel stack" key={code}>
-        <h2>{names[code]}</h2>
-        {health.filter((row) => row.location === code).map((row) => <p key={row.fulfillment_type}>
-          {row.fulfillment_type === "delivery" ? `Доставка · отменено за 30 дней: ${row.cancelled}` :
-            `Самовывоз · просрочено: готовность ${row.waiting_ready}, выдача ${row.waiting_pickup}. Поздние отметки за 30 дней: готово ${row.late_ready}, забрано ${row.late_pickup}. Отменено: ${row.cancelled}.`}
-        </p>)}
-        <div className="actions">
-          <button type="button" onClick={() => setDraft(editing ? undefined : entry)}>{editing ? "Закрыть настройки" : "Настройки доставки"}</button>
-        </div>
-        {editing && <form className="stack" onSubmit={(event) => { event.preventDefault(); saveDelivery(draft); }}>
-          {(["open_time", "cutoff_time"] as const).map((key) => <label key={key}>
-            {key === "open_time" ? "Приём с" : "Приём до"}
-            <input required type="time" value={draft[key]} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} />
-          </label>)}
-          {([
-            ["fee_minor", "Цена доставки, RSD", 100], ["minimum_minor", "Минимум заказа, RSD", 100], ["prep_minutes", "Подготовка, мин", 1],
-          ] as const).map(([key, title, units]) => <label key={key}>{title}
-            <input required type="number" min={units === 1 ? 5 : 0} max={units === 1 ? 180 : undefined} step={1 / units}
-              value={draft[key] / units} onChange={(event) => setDraft({ ...draft, [key]: Math.round(event.target.valueAsNumber * units) })} />
-          </label>)}
-          <button className="primary" disabled={busy}>Сохранить доставку</button>
-        </form>}
-      </article>;
-    })}
+  return <section className="stack" aria-label="Управление заказами">
+    {delivery && !draft && <>
+      <p>Доставка · {delivery.fee_minor} RSD{delivery.free_from_minor > 0 && " · Бесплатно от " + delivery.free_from_minor + " RSD"}</p>
+      <p>Забор заказов · {delivery.dispatch_address || "Адрес не задан"}</p>
+      <button type="button" onClick={() => setDraft(delivery)}>Изменить условия</button>
+    </>}
+    {draft && <form className="stack" onSubmit={event => { event.preventDefault(); void saveDelivery(draft); }}>
+      <label>Адрес кухни для курьера
+        <input maxLength={240} value={draft.dispatch_address} onChange={e => setDraft({...draft, dispatch_address:e.target.value})}/>
+      </label>
+      {([
+        ["fee_minor", "Доставка, RSD"], ["free_from_minor", "Бесплатно от, RSD"], ["prep_minutes", "Подготовка, мин"],
+      ] as const).map(([key, label]) => <label key={key}>{label}
+        <input type="number" inputMode="numeric" required step={1} min={key === "prep_minutes" ? 5 : 0}
+          max={key === "prep_minutes" ? 180 : 10000000} value={Number.isFinite(draft[key]) ? draft[key] : ""}
+          onChange={e => setDraft({...draft,[key]:e.target.valueAsNumber})}/>
+      </label>)}
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={() => setDraft(undefined)}>Отмена</button>
+        <button className="primary" disabled={busy}>Сохранить</button>
+      </div>
+    </form>}
+    {health.filter(row => row.location === code).map(row => <p key={row.fulfillment_type}>
+      За 30 дней · отменено {row.cancelled}
+      {row.fulfillment_type === "pickup" && <> · поздно отмечена готовность {row.late_ready}, выдача {row.late_pickup}. Сейчас ждут готовности {row.waiting_ready}, выдачи {row.waiting_pickup}.</>}
+    </p>)}
     {staff.length > 0 && <div className="panel stack">
-      <h2>Доступ к кухням</h2>
+      <h2>Доступ к кухне</h2>
       {staff.map((member) => {
-        const assigned = member.kitchen_locations ?? [...locations];
-        const selection = assigned.length === 2 ? "both" : assigned[0];
-        return <label key={member.id}>{member.display_label}
-          <select value={selection} disabled={busy} onChange={(event) => {
-            const value = event.target.value;
-            const kitchen_locations = value === "podbara" ? ["podbara" as const] :
-              value === "telep" ? ["telep" as const] : [...locations];
-            void save(async () => {
-              const updated = await withAuth((token) => api.updateStaff(token, member.id, {
-                display_label: member.display_label, role: "KITCHEN", active: true, kitchen_locations,
-              }));
-              setStaff((current) => current.map((employee) => employee.id === updated.id ? updated : employee));
-            });
-          }}>
-            <option value="both">Обе кухни</option>
-            <option value="telep">Телеп</option>
-            <option value="podbara">Подбара</option>
-          </select>
-        </label>;
+        const assigned = member.kitchen_locations ?? [];
+        const granted = assigned.includes(code);
+        return <div className="actions" key={member.id}>{member.display_label}
+          {granted && assigned.length === 1 ? <span>Доступ есть</span> :
+            <button type="button" disabled={busy} onClick={() => {
+              const kitchen_locations = granted ? assigned.filter(value => value !== code) : [...assigned, code];
+              void save(async () => {
+                const updated = await withAuth(token => api.updateStaff(token, member.id, {
+                  display_label: member.display_label, role: "KITCHEN", active: true, kitchen_locations,
+                }));
+                setStaff(current => current.map(employee => employee.id === updated.id ? updated : employee));
+              });
+            }}>{granted ? "Убрать доступ" : "Дать доступ"}</button>}
+        </div>;
       })}
     </div>}
     {notice && <p role="status">{notice}</p>}

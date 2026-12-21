@@ -31,7 +31,7 @@ func TestCityVerificationAcceptsCoarseLocationOnlyInsideArea(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			st, pool := newIntegrationStore(t, ctx)
+			st, pool := newDeliveryStore(t, ctx)
 			defer pool.Close()
 			if tc.persistent {
 				st.EnablePersistentCityVerification()
@@ -67,7 +67,7 @@ func TestCityVerificationAcceptsCoarseLocationOnlyInsideArea(t *testing.T) {
 
 func TestCityMigrationPreservesExistingVerificationAndSession(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 	sess := clientSession(t, ctx, st, clientTelegramID)
 	if err := st.VerifyTelegramContact(ctx, clientTelegramID, clientTelegramID, "+38160111222"); err != nil {
@@ -112,7 +112,7 @@ func TestCityMigrationPreservesExistingVerificationAndSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = st.CreateCashOrder(ctx, sess, store.CreateOrderInput{CalculationToken: calc.Token, Phone: "+38160111222", Address: "Novi Sad test", PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}, "migrated-city-order", "migrated-city-hash", now)
+	_, err = st.CreateCashOrder(ctx, sess, store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation, CalculationToken: calc.Token, Phone: "+38160111222", Address: "Novi Sad test", PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}, "migrated-city-order", "migrated-city-hash", now)
 	if err != nil {
 		t.Fatalf("migrated user cannot order without new location: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestPersistentCityVerificationPolicy(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "persistent"}[persistent], func(t *testing.T) {
 			ctx := context.Background()
-			st, pool := newIntegrationStore(t, ctx)
+			st, pool := newDeliveryStore(t, ctx)
 			defer pool.Close()
 			if persistent {
 				st.EnablePersistentCityVerification()
@@ -131,7 +131,7 @@ func TestPersistentCityVerificationPolicy(t *testing.T) {
 			if err := st.VerifyTelegramContact(ctx, clientTelegramID, clientTelegramID, "+38160111222"); err != nil {
 				t.Fatal(err)
 			}
-			now := time.Now().UTC()
+			now := deliveryTestMorning()
 			calc, err := st.Calculate(ctx, sess, []core.CartItemInput{{ItemID: classicKhinkaliID, Quantity: 5}}, now)
 			if err != nil {
 				t.Fatal(err)
@@ -164,7 +164,7 @@ func TestPersistentCityVerificationPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := store.CreateOrderInput{CalculationToken: calc.Token, Phone: "+38160111222", Address: "Novi Sad test", PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}
+			input := store.CreateOrderInput{MenuLocationCode: core.DeliveryLocation, CalculationToken: calc.Token, Phone: "+38160111222", Address: "Novi Sad test", PaymentMethod: core.PaymentCash, TermsAccepted: true, Locale: "ru"}
 			order, err := st.CreateCashOrder(ctx, sess, input, "city-persist-order", "city-persist-hash", now)
 			if !persistent {
 				if !errors.Is(err, core.ErrCashLocationRequired) {
@@ -198,7 +198,7 @@ func TestPersistentCityVerificationPolicy(t *testing.T) {
 
 func TestPersistentCityDoesNotTrustBypassOrRejectedLocation(t *testing.T) {
 	ctx := context.Background()
-	st, pool := newIntegrationStore(t, ctx)
+	st, pool := newDeliveryStore(t, ctx)
 	defer pool.Close()
 	sess := clientSession(t, ctx, st, ownerTelegramID)
 	now := time.Now().UTC()
