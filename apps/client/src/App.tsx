@@ -2241,7 +2241,7 @@ function deliveryTimingCopy(locale: Locale) {
       by: "К",
       loadingTimes: "Загружаем время…",
       noTimes: "Сегодня свободного времени больше нет",
-      kitchenSetsTime: "После оформления кухня назначит время готовности и сообщит вам.",
+      kitchenSetsTime: "Кухня уточнит время готовности.",
     },
     sr: {
       title: "Vreme dostave",
@@ -2251,7 +2251,7 @@ function deliveryTimingCopy(locale: Locale) {
       by: "Oko",
       loadingTimes: "Učitavamo termine…",
       noTimes: "Danas više nema slobodnih termina",
-      kitchenSetsTime: "Nakon poručivanja kuhinja će odrediti vreme pripreme i obavestiti vas.",
+      kitchenSetsTime: "Kuhinja će proceniti vreme pripreme.",
     },
     en: {
       title: "Delivery time",
@@ -2261,7 +2261,7 @@ function deliveryTimingCopy(locale: Locale) {
       by: "By",
       loadingTimes: "Loading times…",
       noTimes: "There are no available times left today",
-      kitchenSetsTime: "After checkout, the kitchen will set the preparation time and let you know.",
+      kitchenSetsTime: "The kitchen will estimate prep time.",
     },
   }[locale];
 }
@@ -2571,17 +2571,13 @@ function OrderScreen({ order, locale, onAdd, onRepeat }: { onRepeat(order: Order
           {order.estimated_ready_at ? (
             <>
               <strong>{locale === "en" ? "The kitchen expects the order to be ready around " : locale === "sr" ? "Kuhinja očekuje da će porudžbina biti spremna oko " : "Кухня планирует закончить примерно к "}{formatPickupTime(order.estimated_ready_at)}</strong>
-              <small>{locale === "en" ? "The time is approximate and may change." : locale === "sr" ? "Vreme je okvirno i može se promeniti." : "Время примерное и может измениться."}</small>
-            </>
-          ) : (order.kitchen_queue_position || 0) > 0 ? (
-            <>
-              <strong>{deliveryQueuePositionText(order.kitchen_queue_position || 1, locale, false)}</strong>
-              <small>{deliveryTimingCopy(locale).kitchenSetsTime}</small>
             </>
           ) : (
             <>
-              <strong>{locale === "en" ? "The order was sent to the kitchen immediately" : locale === "sr" ? "Porudžbina je odmah poslata kuhinji" : "Заказ сразу передан кухне"}</strong>
-              <small>{locale === "en" ? "The kitchen will soon share an approximate preparation time." : locale === "sr" ? "Kuhinja će uskoro javiti okvirno vreme pripreme." : "Кухня скоро сообщит примерное время готовности."}</small>
+              <strong>{order.kitchen_queue_position
+                ? deliveryQueuePositionText(order.kitchen_queue_position, locale, false)
+                : locale === "en" ? "The order was sent to the kitchen" : locale === "sr" ? "Porudžbina je poslata kuhinji" : "Заказ сразу передан кухне"}</strong>
+              <small>{deliveryTimingCopy(locale).kitchenSetsTime}</small>
             </>
           )}
         </div>
