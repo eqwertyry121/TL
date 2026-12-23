@@ -2020,6 +2020,7 @@ function Checkout({
 }) {
   const [timeOpen,setTimeOpen]=useState(false);
   const [deliveryTimeOpen, setDeliveryTimeOpen] = useState(false);
+  const [asapChosen, setAsapChosen] = useState(false);
   const [blurred,setBlurred]=useState({street:false,houseNumber:false});
   const [calculationError,setCalculationError]=useState("");
   const [attempt,retry]=useState(0);
@@ -2111,9 +2112,14 @@ function Checkout({
             <div className="delivery-timing-head"><strong>{timingCopy.title}</strong></div>
             {canScheduleDelivery ? (
               <div className="time-actions">
-                <button type="button" className={!scheduledDelivery ? "active" : ""} aria-pressed={!scheduledDelivery}
-                  onClick={() => onDraft({ deliveryTimeMode: "ASAP", deliveryRequestedAt: "" })}>{timingCopy.asap}</button>
-                <button type="button" className={scheduledDelivery ? "active" : ""} aria-haspopup="dialog"
+                <button type="button" className={asapChosen && !scheduledDelivery && !deliveryTimeOpen ? "active" : ""}
+                  aria-pressed={asapChosen && !scheduledDelivery && !deliveryTimeOpen}
+                  onClick={() => {
+                    setAsapChosen(true);
+                    onDraft({ deliveryTimeMode: "ASAP", deliveryRequestedAt: "" });
+                  }}>{timingCopy.asap}</button>
+                <button type="button" className={scheduledDelivery || deliveryTimeOpen ? "active" : ""}
+                  aria-haspopup="dialog" aria-expanded={deliveryTimeOpen}
                   disabled={!availableDeliverySlots.length} onClick={() => setDeliveryTimeOpen(true)}>
                   {selectedDeliverySlot && scheduledDelivery ? `${timingCopy.by} ${selectedDeliverySlot.label}` : timingCopy.chooseTime}
                   <Icon name="chevron-down" size={14} />
