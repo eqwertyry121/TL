@@ -143,7 +143,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   const [additionCart, setAdditionCart] = useState<CartState>({ version: 1, lines: {} });
   const [draft, setDraft] = useState<CheckoutDraft>(() => {
     const stored = loadCheckoutDraft(location.code);
-    return {...stored, pickupLocationCode: delivery ? "" : location.code, fulfillmentType, deliveryTimeMode:"ASAP",deliveryRequestedAt:""};
+    return {...stored, pickupLocationCode: delivery ? "" : location.code, fulfillmentType};
   });
   const [data, setData] = useState<AppData>(() => {
     const cached = loadCachedPublicData(locale, location.code);
@@ -219,6 +219,12 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   const persistentCityEnabled = verifiedContact?.city_verification_enabled === true;
   const savedCityVerified = persistentCityEnabled && Boolean(verifiedContact?.city_verified_at);
   const deliveryTimingEnabled = delivery && data.runtime?.delivery_timing_enabled === true;
+  const canScheduleDelivery = deliveryTimingEnabled && data.session?.delivery_timing_access === true;
+  const scheduledDelivery = canScheduleDelivery && draft.deliveryTimeMode === "SCHEDULED";
+  const deliveryTimeReady = !deliveryTimingEnabled || (scheduledDelivery
+    ? deliverySlots?.slots.some(slot => slot.available && slot.target_at === draft.deliveryRequestedAt) === true
+    : Boolean(deliverySlots?.asap));
+
   const routedOrder = route.name === "order"
     ? data.orders.find((order) => order.id === route.id)
     : route.name === "add"
@@ -403,19 +409,18 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
       if (fulfillmentType === "delivery") setSlotError("");
       return;
     }
-    let alive = true;
-    withAuth((authToken) => api.deliverySlots(authToken), token)
-      .then((slots) => {
-        if (!alive) return;
+    return startVisiblePolling(async (signal) => {
+      try {
+        const slots = await withAuth(authToken => api.deliverySlots(authToken), token);
+        if (signal.aborted) return;
         setDeliverySlots(slots);
         setSlotError("");
-      })
-      .catch((err) => {
-        if (!alive) return;
+      } catch (err) {
+        if (signal.aborted) return;
         setDeliverySlots(null);
         setSlotError(errorText(err, locale));
-      });
-    return () => { alive = false; };
+      }
+    }, 30_000, true);
   }, [token, route.name, fulfillmentType, locale, withAuth, deliveryEnabled, deliveryTimingEnabled, slotRetry, reconnect, !!cartQuantity, checkoutOpen]);
 
   useEffect(() => {
@@ -681,6 +686,8 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
     setDraft(next);
     saveCheckoutDraft(next,location.code);
     if (next.deliveryTimeMode !== draft.deliveryTimeMode || next.deliveryRequestedAt !== draft.deliveryRequestedAt) {
+      calcRequest.current++;
+      resetPendingIdempotencyKey(location.code);
       setCalculation(null);
       setCashLocation(null);
       clearCheckoutProgress(location.code);
@@ -688,31 +695,39 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
   }
 
   const activeCalc = useRef("");
-  activeCalc.current = fulfillmentType + checkoutCartKey + ":" + quotedFee + ":" + deliveryTimingEnabled;
+  activeCalc.current = checkoutSignature + ":" + quotedFee + ":" + deliveryTimingEnabled + ":" + scheduledDelivery;
   useEffect(() => {
-    if (calculation && (!checkoutOpen || calculation.delivery_fee_minor !== quotedFee)) {
+    const target = calculation?.delivery_target_at;
+    const wrongTiming = fulfillmentType === "delivery" && data.runtime && (Boolean(target) !== deliveryTimingEnabled ||
+      (scheduledDelivery && Date.parse(target || "") !== Date.parse(draft.deliveryRequestedAt)));
+    if (calculation && (!checkoutOpen || calculation.delivery_fee_minor !== quotedFee || wrongTiming)) {
       setCalculation(null);
       setCashLocation(null);
       setTermsAccepted(false);
       clearCheckoutProgress(location.code);
     }
-  }, [checkoutOpen,quotedFee,calculation]);
+  }, [checkoutOpen, quotedFee, calculation, fulfillmentType, data.runtime, deliveryTimingEnabled, scheduledDelivery, draft.deliveryRequestedAt]);
   async function calculate() {
     const signature=activeCalc.current;
     const request=++calcRequest.current;
-    if (!token || availableCartLines.length === 0) return null;
+    if (!token || availableCartLines.length === 0 || (fulfillmentType === "delivery" && !deliveryTimeReady)) return null;
     const result = await withAuth(
       (authToken) => api.calculate(
         authToken,
         availableCartLines.map((line) => ({ item_id: line.itemId, quantity: line.quantity })),
         fulfillmentType,
         fulfillmentType === "delivery" && deliveryTimingEnabled ? {
-          delivery_time_mode: "ASAP",
+          delivery_time_mode: scheduledDelivery ? "SCHEDULED" : "ASAP",
+          delivery_requested_at: scheduledDelivery ? draft.deliveryRequestedAt : undefined,
         } : undefined,
       ),
       token,
     ).catch(async (err) => {
       if (request !== calcRequest.current || signature !== activeCalc.current) return null;
+      if (err?.code === "DELIVERY_SLOT_UNAVAILABLE" || err?.code === "DELIVERY_TIMING_UNAVAILABLE") {
+        if (scheduledDelivery) updateDraft({ deliveryRequestedAt: "" });
+        setSlotRetry(attempt => attempt + 1);
+      }
       if (["ITEM_UNAVAILABLE","INVALID_QUANTITY","MENU_CHANGED"].includes(err?.code)) {
         setTermsAccepted(false);
         await refreshMenu().catch(() => undefined);
@@ -835,7 +850,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
       setCartNote(next.changed?pricesChanged(locale):"");
       setCart(next.cart);saveCart(next.cart,location.code);
       setCalculation(null);setCashLocation(null);clearCheckoutProgress(location.code);setTermsAccepted(false);
-      updateDraft({pickupAt:"",comment:""});
+      updateDraft({pickupAt:"",comment:"",deliveryTimeMode:"ASAP",deliveryRequestedAt:""});
       navigate({name:"cart"});
     } catch(err){setError(errorText(err,locale))}
     finally {repeatBusy.current=false}
@@ -861,7 +876,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
       setError(checkoutCopy(locale).pickupTimeRequired);
       return;
     }
-    if (deliverySelected && deliveryTimingEnabled && !deliverySlots?.asap) {
+    if (deliverySelected && !deliveryTimeReady) {
       setError(deliveryTimingCopy(locale).noTimes);
       return;
     }
@@ -896,7 +911,8 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
           fulfillment_type: fulfillmentType,
           pickup_location_code: deliverySelected ? undefined : draft.pickupLocationCode,
           pickup_at: deliverySelected ? undefined : draft.pickupAt,
-          delivery_time_mode: deliverySelected ? "ASAP" : undefined,
+          delivery_time_mode: deliverySelected ? (scheduledDelivery ? "SCHEDULED" : "ASAP") : undefined,
+          delivery_requested_at: deliverySelected && scheduledDelivery ? draft.deliveryRequestedAt : undefined,
 
           payment_method: paymentMethod,
           cash_location_challenge_id: paymentMethod !== "crypto" ? cashLocation?.id : undefined,
@@ -907,7 +923,7 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
         pendingIdempotencyKey(location.code),
       ), token);
       setCartNote("");
-      updateDraft({pickupAt:"",comment:""});
+      updateDraft({pickupAt:"",comment:"",deliveryTimeMode:"ASAP",deliveryRequestedAt:""});
       clearCart(location.code);
       clearCheckoutProgress(location.code);
       resetPendingIdempotencyKey(location.code);
@@ -1143,6 +1159,9 @@ function ClientMiniApp({location, route, onChoose, onSwitch}: {
         onRetrySlots={() => setSlotRetry(value => value + 1)}
         deliverySlots={deliverySlots}
         deliveryTimingEnabled={deliveryTimingEnabled}
+        canScheduleDelivery={canScheduleDelivery}
+        scheduledDelivery={scheduledDelivery}
+        deliveryTimeReady={deliveryTimeReady}
         pickupAddress={data.runtime?.pickup_address || location.address}
         pickupMap={data.runtime?.pickup_map_url || ""}
         pickupEnabled={data.runtime?.pickup_enabled !== false}
@@ -1929,6 +1948,9 @@ function Checkout({
   onRetrySlots,
   deliverySlots,
   deliveryTimingEnabled,
+  canScheduleDelivery,
+  scheduledDelivery,
+  deliveryTimeReady,
   pickupAddress,
   pickupMap,
   pickupEnabled,
@@ -1969,6 +1991,9 @@ function Checkout({
   onRetrySlots(): void;
   deliverySlots: DeliverySlots | null;
   deliveryTimingEnabled: boolean;
+  canScheduleDelivery: boolean;
+  scheduledDelivery: boolean;
+  deliveryTimeReady: boolean;
   pickupAddress: string;
   pickupMap: string;
   pickupEnabled: boolean;
@@ -1994,16 +2019,17 @@ function Checkout({
   onSubmit: () => Promise<void>;
 }) {
   const [timeOpen,setTimeOpen]=useState(false);
+  const [deliveryTimeOpen, setDeliveryTimeOpen] = useState(false);
   const [blurred,setBlurred]=useState({street:false,houseNumber:false});
   const [calculationError,setCalculationError]=useState("");
   const [attempt,retry]=useState(0);
   useEffect(()=>{
     setCalculationError("");
-    if (!signature || !checkoutOpen || calculation || (fulfillmentType==="delivery" ? !deliveryEnabled : !pickupEnabled)) return;
+    if (!signature || !checkoutOpen || calculation || (fulfillmentType==="delivery" ? !deliveryEnabled || !deliveryTimeReady : !pickupEnabled)) return;
     let alive=true;
     const timer=setTimeout(()=>void onCalculate().catch(error=>{if(alive)setCalculationError(errorText(error,locale))}),180);
     return ()=>{alive=false;clearTimeout(timer)};
-  }, [signature,attempt,checkoutOpen,deliveryEnabled,deliveryTimingEnabled,pickupEnabled,fulfillmentType,calculation]);
+  }, [signature,attempt,checkoutOpen,deliveryEnabled,deliveryTimingEnabled,deliveryTimeReady,pickupEnabled,fulfillmentType,calculation]);
 
   const deliverySelected = fulfillmentType === "delivery";
   const locationRequired = paymentMethod !== "crypto" && cashLocationRequired;
@@ -2025,7 +2051,10 @@ function Checkout({
   const addressReady = !deliverySelected || Boolean(draft.street.trim() && draft.houseNumber.trim());
   const pickupTimeReady = deliverySelected || (pickupEnabled && !!pickupSlots?.slots.some(slot=>slot.pickup_at===draft.pickupAt));
   const pickupLocationReady = deliverySelected || pickupEnabled;
-  const deliveryTimeReady = !deliverySelected || !deliveryTimingEnabled || Boolean(deliverySlots?.asap);
+  const availableDeliverySlots = deliverySlots?.slots.filter(slot => slot.available) ?? [];
+  const selectedDeliverySlot = availableDeliverySlots.find(slot => slot.target_at === draft.deliveryRequestedAt);
+  const deliveryTimeHint = slotError || (!deliverySlots ? timingCopy.loadingTimes
+    : scheduledDelivery && availableDeliverySlots.length ? timingCopy.chooseTime : timingCopy.noTimes);
   const canSubmit = !!calculation && paymentMethods.includes(paymentMethod) && checkoutOpen && !submitting && fulfillmentAvailable && addressReady && locationVerified && pickupLocationReady && pickupTimeReady && deliveryTimeReady && termsAccepted;
   const checkoutHint = !checkoutOpen
     ? checkoutClosedLabel
@@ -2038,7 +2067,7 @@ function Checkout({
       : !pickupTimeReady
         ? copy.nextPickupTime
         : !deliveryTimeReady
-          ? slotError || (deliverySlots ? timingCopy.noTimes : timingCopy.loadingTimes)
+          ? deliveryTimeHint
           : !locationVerified
             ? copy.nextLocation
             : !termsAccepted
@@ -2080,11 +2109,34 @@ function Checkout({
         {deliverySelected && deliveryEnabled && deliveryTimingEnabled && checkoutOpen && !slotError && (
           <section className="delivery-timing" aria-label={timingCopy.title}>
             <div className="delivery-timing-head"><strong>{timingCopy.title}</strong></div>
-            <strong>{timingCopy.asap}</strong>
-            <div className="delivery-timing-summary has-queue">
-              {deliverySlots?.asap && <strong>{deliveryQueuePositionText(deliverySlots.asap.queue_position, locale, true)}</strong>}
-              <small>{deliverySlots && !deliverySlots.asap ? timingCopy.noTimes : timingCopy.kitchenSetsTime}</small>
-            </div>
+            {canScheduleDelivery ? (
+              <div className="time-actions">
+                <button type="button" className={!scheduledDelivery ? "active" : ""} aria-pressed={!scheduledDelivery}
+                  onClick={() => onDraft({ deliveryTimeMode: "ASAP", deliveryRequestedAt: "" })}>{timingCopy.asap}</button>
+                <button type="button" className={scheduledDelivery ? "active" : ""} aria-haspopup="dialog"
+                  disabled={!availableDeliverySlots.length} onClick={() => setDeliveryTimeOpen(true)}>
+                  {selectedDeliverySlot && scheduledDelivery ? `${timingCopy.by} ${selectedDeliverySlot.label}` : timingCopy.chooseTime}
+                  <Icon name="chevron-down" size={14} />
+                </button>
+              </div>
+            ) : <strong>{timingCopy.asap}</strong>}
+            {deliveryTimeReady && !scheduledDelivery && deliverySlots?.asap &&
+              <small>{deliveryQueuePositionText(deliverySlots.asap.queue_position, locale, true)}</small>}
+            {!deliveryTimeReady && <small role="status">{deliveryTimeHint}</small>}
+            {deliveryTimeOpen && canScheduleDelivery && (
+              <Sheet title={timingCopy.today} locale={locale} onDismiss={() => setDeliveryTimeOpen(false)}>
+                <h2>{timingCopy.today}</h2>
+                {availableDeliverySlots.length ? <div className="time-grid">
+                  {availableDeliverySlots.map(slot => <button key={slot.target_at} type="button"
+                    className={selectedDeliverySlot?.target_at === slot.target_at ? "active" : ""}
+                    aria-pressed={selectedDeliverySlot?.target_at === slot.target_at}
+                    onClick={() => {
+                      onDraft({ deliveryTimeMode: "SCHEDULED", deliveryRequestedAt: slot.target_at });
+                      setDeliveryTimeOpen(false);
+                    }}>{slot.label}</button>)}
+                </div> : <p role="status">{deliveryTimeHint}</p>}
+              </Sheet>
+            )}
           </section>
         )}
         {!deliverySelected && pickupEnabled && (
@@ -2178,6 +2230,9 @@ function deliveryTimingCopy(locale: Locale) {
     ru: {
       title: "Время доставки",
       asap: "Как можно скорее",
+      chooseTime: "Выбрать время",
+      today: "Доставка сегодня",
+      by: "К",
       loadingTimes: "Загружаем время…",
       noTimes: "Сегодня свободного времени больше нет",
       kitchenSetsTime: "После оформления кухня назначит время готовности и сообщит вам.",
@@ -2185,6 +2240,9 @@ function deliveryTimingCopy(locale: Locale) {
     sr: {
       title: "Vreme dostave",
       asap: "Što pre",
+      chooseTime: "Izaberi vreme",
+      today: "Dostava danas",
+      by: "Oko",
       loadingTimes: "Učitavamo termine…",
       noTimes: "Danas više nema slobodnih termina",
       kitchenSetsTime: "Nakon poručivanja kuhinja će odrediti vreme pripreme i obavestiti vas.",
@@ -2192,6 +2250,9 @@ function deliveryTimingCopy(locale: Locale) {
     en: {
       title: "Delivery time",
       asap: "As soon as possible",
+      chooseTime: "Choose a time",
+      today: "Delivery today",
+      by: "By",
       loadingTimes: "Loading times…",
       noTimes: "There are no available times left today",
       kitchenSetsTime: "After checkout, the kitchen will set the preparation time and let you know.",
@@ -2493,17 +2554,18 @@ function OrderScreen({ order, locale, onAdd, onRepeat }: { onRepeat(order: Order
             )}</>}
         </div>
       )}
-      {order.fulfillment_type === "delivery" && order.fulfillment_status === "NEW" && (
+      {order.fulfillment_type === "delivery" && order.delivery_time_mode === "SCHEDULED" && order.delivery_requested_at && (
+        <div className="notice delivery-order-timing">
+          <strong>{deliveryTimingCopy(locale).title} · {deliveryTimingCopy(locale).by} {formatPickupTime(order.delivery_requested_at)}</strong>
+        </div>
+      )}
+      {order.fulfillment_type === "delivery" && order.fulfillment_status === "NEW" &&
+        (order.delivery_time_mode !== "SCHEDULED" || order.estimated_ready_at) && (
         <div className="notice delivery-order-timing">
           {order.estimated_ready_at ? (
             <>
               <strong>{locale === "en" ? "The kitchen expects the order to be ready around " : locale === "sr" ? "Kuhinja očekuje da će porudžbina biti spremna oko " : "Кухня планирует закончить примерно к "}{formatPickupTime(order.estimated_ready_at)}</strong>
               <small>{locale === "en" ? "The time is approximate and may change." : locale === "sr" ? "Vreme je okvirno i može se promeniti." : "Время примерное и может измениться."}</small>
-            </>
-          ) : order.delivery_time_mode === "SCHEDULED" && (order.delivery_requested_at || order.delivery_target_at) ? (
-            <>
-              <strong>{locale === "en" ? "Delivery requested around " : locale === "sr" ? "Željena dostava oko " : "Доставка ориентировочно к "}{formatPickupTime(order.delivery_requested_at || order.delivery_target_at)}</strong>
-              <small>{locale === "en" ? "The kitchen will confirm the preparation time separately." : locale === "sr" ? "Kuhinja će posebno potvrditi vreme pripreme." : "Кухня отдельно сообщит время готовности."}</small>
             </>
           ) : (order.kitchen_queue_position || 0) > 0 ? (
             <>
