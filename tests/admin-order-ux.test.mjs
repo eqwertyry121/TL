@@ -96,18 +96,19 @@ test("kitchen ready time uses one exact-time action and a compact bottom sheet",
   assert.match(styles, /\.ready-time-list/);
 });
 
-test("public checkout offers ASAP and keeps legacy scheduled orders readable", async () => {
+test("public checkout supports ASAP and scheduled delivery", async () => {
   const client = await readFile(new URL("../apps/client/src/App.tsx", import.meta.url), "utf8");
   const kitchen = await readFile(new URL("../apps/kitchen/src/App.tsx", import.meta.url), "utf8");
-  const styles = await readFile(new URL("../apps/client/src/styles.css", import.meta.url), "utf8");
 
   assert.match(client, /Заказ сразу передан кухне/);
-  assert.match(client, /deliverySlots\?\.asap && .*deliverySlots\.asap\.queue_position/);
+  assert.match(client, /deliverySlots\?\.asap &&\s*<small>\{deliveryQueuePositionText\(deliverySlots\.asap\.queue_position/);
   assert.match(client, /order\.kitchen_queue_position/);
   assert.match(client, /Ваш заказ \$\{projected \? "будет " : ""\}в очереди №\$\{safePosition\}/);
   assert.match(client, /order\.delivery_time_mode === "SCHEDULED"/);
-  assert.match(client, /delivery_time_mode: deliverySelected \? "ASAP" : undefined/);
-  assert.doesNotMatch(client, /className="scheduled-delivery-picker"/);
+  assert.match(client, /delivery_time_mode: deliverySelected \? \(scheduledDelivery \? "SCHEDULED" : "ASAP"\) : undefined/);
+  assert.match(client, /delivery_requested_at: deliverySelected && scheduledDelivery \? draft\.deliveryRequestedAt : undefined/);
+  assert.match(client, /slots\.filter\(slot => slot\.available\)/);
+  assert.match(client, /onDraft\(\{ deliveryTimeMode: "SCHEDULED", deliveryRequestedAt: slot\.target_at \}\)/);
   assert.doesNotMatch(client, /Один заказ занимает 30 минут/);
   assert.match(client, /Ваш заказ/);
   assert.doesNotMatch(client, /Ожидание увеличится примерно на/);
@@ -117,7 +118,6 @@ test("public checkout offers ASAP and keeps legacy scheduled orders readable", a
   assert.match(kitchen, /delivery_target_at/);
   assert.match(kitchen, /order\.kitchen_queue_position/);
   assert.doesNotMatch(kitchen, /Очередь \+\{order\.delivery_queue_delay_minutes\}/);
-  assert.match(styles, /\.delivery-timing-summary/);
 });
 
 test("checkout readiness includes required delivery address before enabling submit", async () => {
