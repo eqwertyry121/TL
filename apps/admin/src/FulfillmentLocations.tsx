@@ -63,12 +63,17 @@ export function FulfillmentLocations({ api, withAuth, code }: { code: ActiveLoca
     {delivery && !draft && <>
       <p>Доставка · {delivery.fee_minor} RSD{delivery.free_from_minor > 0 && " · Бесплатно от " + delivery.free_from_minor + " RSD"}</p>
       <p>Забор заказов · {delivery.dispatch_address || "Адрес не задан"}</p>
+      <p>Приём заказов · {delivery.open_time}–{delivery.cutoff_time} · подготовка от {delivery.prep_minutes} мин</p>
       <button type="button" onClick={() => setDraft(delivery)}>Изменить условия</button>
     </>}
     {draft && <form className="stack" onSubmit={event => { event.preventDefault(); void saveDelivery(draft); }}>
       <label>Адрес кухни для курьера
         <input maxLength={240} value={draft.dispatch_address} onChange={e => setDraft({...draft, dispatch_address:e.target.value})}/>
       </label>
+      <div className="form-grid">
+        <label>Приём с<input type="time" required value={draft.open_time} onChange={e => setDraft({...draft, open_time:e.target.value})}/></label>
+        <label>Приём до<input type="time" required value={draft.cutoff_time} onChange={e => setDraft({...draft, cutoff_time:e.target.value})}/></label>
+      </div>
       {([
         ["fee_minor", "Доставка, RSD"], ["free_from_minor", "Бесплатно от, RSD"], ["prep_minutes", "Подготовка, мин"],
       ] as const).map(([key, label]) => <label key={key}>{label}
