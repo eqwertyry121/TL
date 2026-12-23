@@ -2166,7 +2166,7 @@ function Checkout({
             </> : <div role="status">{pickupSlots ? copy.noPickupSlots : copy.loadingPickupSlots}</div>)}
           </section>
         )}
-        {missingUsername && <small>{locale==="ru"?"Чтобы курьер мог написать вам напрямую, добавьте @username в настройках Telegram и заново откройте приложение.":locale==="sr"?"Za direktnu poruku dostavljača, dodajte @username u Telegramu i ponovo otvorite aplikaciju.":"To let the courier message you directly, set a Telegram @username and reopen the app."}</small>}
+        {missingUsername && <small>{locale==="ru"?"Для связи с курьером добавьте @username в Telegram и снова откройте приложение.":locale==="sr"?"Za kontakt dodajte @username u Telegramu i ponovo otvorite aplikaciju.":"Set a Telegram @username and reopen the app so the courier can reach you."}</small>}
         <label className="order-comment">
           <strong>{t(locale,"comment")}</strong>
           <textarea rows={2} value={draft.comment} aria-label={t(locale,"comment")} maxLength={300} placeholder={copy.commentPlaceholder} onChange={event=>onDraft({comment:event.target.value})}/>
@@ -2240,7 +2240,7 @@ function deliveryTimingCopy(locale: Locale) {
       today: "Доставка сегодня",
       by: "К",
       loadingTimes: "Загружаем время…",
-      noTimes: "Сегодня свободного времени больше нет",
+      noTimes: "На сегодня всё занято",
       kitchenSetsTime: "Кухня уточнит время готовности.",
     },
     sr: {
@@ -2250,7 +2250,7 @@ function deliveryTimingCopy(locale: Locale) {
       today: "Dostava danas",
       by: "Oko",
       loadingTimes: "Učitavamo termine…",
-      noTimes: "Danas više nema slobodnih termina",
+      noTimes: "Nema termina za danas",
       kitchenSetsTime: "Kuhinja će proceniti vreme pripreme.",
     },
     en: {
@@ -2260,7 +2260,7 @@ function deliveryTimingCopy(locale: Locale) {
       today: "Delivery today",
       by: "By",
       loadingTimes: "Loading times…",
-      noTimes: "There are no available times left today",
+      noTimes: "No times left today",
       kitchenSetsTime: "The kitchen will estimate prep time.",
     },
   }[locale];
@@ -2323,7 +2323,7 @@ function checkoutCopy(locale: Locale) {
       pickupLocationClosed: "Preuzimanje je privremeno zatvoreno",
       pickupTimeTitle: "Kada preuzimate porudžbinu?",
       nearest: "Najranije",
-      noPickupSlots: "Danas više nema slobodnih termina",
+      noPickupSlots: "Nema termina za danas",
       loadingPickupSlots: "Učitavamo slobodne termine…",
       pickupTimeRequired: "Izaberite vreme preuzimanja",
       paymentTitle: "Način plaćanja",
@@ -2570,7 +2570,7 @@ function OrderScreen({ order, locale, onAdd, onRepeat }: { onRepeat(order: Order
         <div className="notice delivery-order-timing">
           {order.estimated_ready_at ? (
             <>
-              <strong>{locale === "en" ? "The kitchen expects the order to be ready around " : locale === "sr" ? "Kuhinja očekuje da će porudžbina biti spremna oko " : "Кухня планирует закончить примерно к "}{formatPickupTime(order.estimated_ready_at)}</strong>
+              <strong>{locale === "en" ? "Kitchen estimate: " : locale === "sr" ? "Procena kuhinje: " : "Кухня планирует к "}{formatPickupTime(order.estimated_ready_at)}</strong>
             </>
           ) : (
             <>
@@ -3201,7 +3201,7 @@ function errorText(err: unknown, locale: Locale = "ru"): string {
       PICKUP_UNAVAILABLE: "Lično preuzimanje trenutno nije dostupno",
       PICKUP_SLOT_UNAVAILABLE: "Ovaj termin više nije dostupan. Izaberite drugi.",
 		DELIVERY_UNAVAILABLE: "Dostava je trenutno nedostupna. Možete izabrati lično preuzimanje.",
-		DELIVERY_TIMING_UNAVAILABLE: "Danas više nema slobodnih termina.",
+		DELIVERY_TIMING_UNAVAILABLE: "Nema termina za danas.",
 		DELIVERY_SLOT_UNAVAILABLE: "Ovaj termin je popunjen. Izaberite sledeći slobodan.",
 		DELIVERY_TIME_INVALID: "Izaberite dostupno vreme sa liste.",
 			RESERVATION_UNAVAILABLE: "Ovaj termin je upravo rezervisan. Izaberite drugi.",
